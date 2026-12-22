@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="bn">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0B5D3B" />
+    <title>মাদ্রাসা ফি ম্যানেজার</title>
+    <script>
+      window.addEventListener(
+        'error',
+        function (event) {
+          if (
+            event &&
+            typeof event.filename === 'string' &&
+            (event.filename.indexOf('chrome-extension://') === 0 ||
+              event.filename.indexOf('moz-extension://') === 0)
+          ) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+          }
+        },
+        true
+      );
+    </script>
+    <meta
+      name="description"
+      content="একক মাদ্রাসার জন্য আধুনিক বাংলা মাসিক বেতন ও ফি ব্যবস্থাপনা অ্যাপ্লিকেশন।"
+    />
+    <meta property="og:title" content="মাদ্রাসা ফি ম্যানেজার" />
+    <meta
+      property="og:description"
+      content="একক মাদ্রাসার জন্য আধুনিক বাংলা মাসিক বেতন ও ফি ব্যবস্থাপনা অ্যাপ্লিকেশন।"
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="/assets/al-hera-apple-touch-icon.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content="/assets/al-hera-apple-touch-icon.png" />
+    <link rel="icon" type="image/png" sizes="64x64" href="/assets/al-hera-favicon.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/assets/al-hera-apple-touch-icon.png" />
+    <link
+      rel="preload"
+      href="/fonts/kalpurush.ttf"
+      as="font"
+      type="font/ttf"
+      crossorigin
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Noto+Sans+Bengali:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body class="bg-[#F8FAF9] text-[#0F1F18] antialiased selection:bg-[#0B5D3B]/15 selection:text-[#0B5D3B]">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

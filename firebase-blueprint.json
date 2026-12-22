@@ -1,0 +1,359 @@
+{
+  "entities": {
+    "AdminMember": {
+      "title": "AdminMember",
+      "description": "Authorized madrasa administrator document keyed by Firebase Auth UID",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "madrasaId": { "type": "string", "enum": ["al_hera_dakhil"], "maxLength": 40 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "madrasaId", "ownerUid", "createdAt"]
+    },
+    "StaffInvite": {
+      "title": "StaffInvite",
+      "description": "Admin-issued Gmail invitation allowing an accountant or staff member to activate multi-device Firestore sync",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "fullNameBn": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "accountant", "viewer"], "maxLength": 20 },
+        "isActive": { "type": "boolean" },
+        "madrasaId": { "type": "string", "enum": ["al_hera_dakhil"], "maxLength": 40 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "email", "fullNameBn", "role", "isActive", "madrasaId", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "StaffMember": {
+      "title": "StaffMember",
+      "description": "Activated staff account linked to an admin-approved StaffInvite",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "inviteId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "fullNameBn": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "accountant", "viewer"], "maxLength": 20 },
+        "isActive": { "type": "boolean" },
+        "madrasaId": { "type": "string", "enum": ["al_hera_dakhil"], "maxLength": 40 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "inviteId", "email", "fullNameBn", "role", "isActive", "madrasaId", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "MadrasaProfileDoc": {
+      "title": "MadrasaProfileDoc",
+      "description": "Institutional branding and contact configuration for receipts and print headers",
+      "type": "object",
+      "properties": {
+        "madrasaId": { "type": "string", "enum": ["al_hera_dakhil"], "maxLength": 40 },
+        "madrasaNameBn": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "madrasaTaglineBn": { "type": "string", "maxLength": 200 },
+        "addressBn": { "type": "string", "minLength": 2, "maxLength": 250 },
+        "phoneBn": { "type": "string", "minLength": 4, "maxLength": 100 },
+        "email": { "type": "string", "maxLength": 160 },
+        "footerNoteBn": { "type": "string", "maxLength": 260 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["madrasaId", "madrasaNameBn", "addressBn", "phoneBn", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "StudentDoc": {
+      "title": "StudentDoc",
+      "description": "Enrolled madrasa student profile and monthly tuition rate",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "madrasaId": { "type": "string", "enum": ["al_hera_dakhil"], "maxLength": 40 },
+        "studentCode": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "fullNameBn": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "fatherNameBn": { "type": "string", "maxLength": 140 },
+        "guardianNameBn": { "type": "string", "maxLength": 140 },
+        "guardianPhone": { "type": "string", "maxLength": 32 },
+        "classNameBn": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "sectionNameBn": { "type": "string", "maxLength": 60 },
+        "admissionDate": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["active", "inactive", "transferred"], "maxLength": 20 },
+        "isArchived": { "type": "boolean" },
+        "isResidential": { "type": "boolean" },
+        "customMonthlyFeePaisa": { "type": "integer" },
+        "customBoardingFeePaisa": { "type": "integer" },
+        "waiverPaisa": { "type": "integer" },
+        "isActive": { "type": "boolean" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "madrasaId",
+        "studentCode",
+        "fullNameBn",
+        "guardianPhone",
+        "classNameBn",
+        "status",
+        "isArchived",
+        "customMonthlyFeePaisa",
+        "isActive",
+        "ownerUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FeeScheduleDoc": {
+      "title": "FeeScheduleDoc",
+      "description": "Effective-dated student fee schedule or class default fee configuration",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "madrasaId": { "type": "string", "enum": ["al_hera_dakhil"], "maxLength": 40 },
+        "recordType": { "type": "string", "enum": ["class_default", "student_schedule"], "maxLength": 30 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "classNameBn": { "type": "string", "maxLength": 80 },
+        "feeMode": { "type": "string", "enum": ["class_default", "custom_override", "full_waiver"], "maxLength": 30 },
+        "baseFeePaisa": { "type": "integer" },
+        "waiverType": { "type": "string", "enum": ["none", "partial", "full"], "maxLength": 20 },
+        "waiverPaisa": { "type": "integer" },
+        "effectiveNetFeePaisa": { "type": "integer" },
+        "effectiveFromMonth": { "type": "string", "maxLength": 12 },
+        "reasonBn": { "type": "string", "maxLength": 260 },
+        "createdByNameBn": { "type": "string", "maxLength": 120 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "madrasaId",
+        "recordType",
+        "effectiveNetFeePaisa",
+        "effectiveFromMonth",
+        "ownerUid",
+        "createdAt"
+      ]
+    },
+    "InvoiceDoc": {
+      "title": "InvoiceDoc",
+      "description": "Generated monthly fee invoice snapshot for a student",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "madrasaId": { "type": "string", "enum": ["al_hera_dakhil"], "maxLength": 40 },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "studentCode": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "fullNameBn": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "classNameBn": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "billingMonth": { "type": "string", "minLength": 7, "maxLength": 16 },
+        "invoiceMonth": { "type": "string", "minLength": 7, "maxLength": 12 },
+        "feeMode": { "type": "string", "enum": ["class_default", "custom_override", "full_waiver"], "maxLength": 30 },
+        "waiverType": { "type": "string", "enum": ["none", "partial", "full"], "maxLength": 20 },
+        "grossFeePaisa": { "type": "integer" },
+        "waiverPaisa": { "type": "integer" },
+        "netPayablePaisa": { "type": "integer" },
+        "totalPaidPaisa": { "type": "integer" },
+        "status": { "type": "string", "enum": ["paid", "partial", "unpaid"], "maxLength": 20 },
+        "lockedAtIso": { "type": "string", "maxLength": 40 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "madrasaId",
+        "studentId",
+        "billingMonth",
+        "invoiceMonth",
+        "grossFeePaisa",
+        "waiverPaisa",
+        "netPayablePaisa",
+        "totalPaidPaisa",
+        "status",
+        "ownerUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ReceiptDoc": {
+      "title": "ReceiptDoc",
+      "description": "Immutable issued fee collection receipt snapshot",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "madrasaId": { "type": "string", "enum": ["al_hera_dakhil"], "maxLength": 40 },
+        "paymentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "receiptNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "studentCode": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "studentNameBn": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "fatherNameBn": { "type": "string", "maxLength": 140 },
+        "guardianPhone": { "type": "string", "maxLength": 32 },
+        "classNameBn": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "paymentDateIso": { "type": "string", "minLength": 8, "maxLength": 40 },
+        "tuitionMonthLabelBn": { "type": "string", "maxLength": 120 },
+        "amountReceivedPaisa": { "type": "integer" },
+        "remainingBalancePaisa": { "type": "integer" },
+        "paymentMethod": { "type": "string", "enum": ["cash", "bkash", "nagad", "bank", "other", "rocket"], "maxLength": 20 },
+        "receiverNameBn": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "billingMonths": { "type": "array" },
+        "feeItems": { "type": "array" },
+        "allocations": { "type": "array" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "madrasaId",
+        "paymentId",
+        "receiptNumber",
+        "studentId",
+        "studentNameBn",
+        "classNameBn",
+        "paymentDateIso",
+        "amountReceivedPaisa",
+        "remainingBalancePaisa",
+        "paymentMethod",
+        "receiverNameBn",
+        "ownerUid",
+        "createdAt"
+      ]
+    },
+    "WaiverDoc": {
+      "title": "WaiverDoc",
+      "description": "Fee waiver application and approval status",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "madrasaId": { "type": "string", "enum": ["al_hera_dakhil"], "maxLength": 40 },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "studentCode": { "type": "string", "maxLength": 40 },
+        "fullNameBn": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "classNameBn": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "waiverType": { "type": "string", "enum": ["full", "partial"], "maxLength": 20 },
+        "baseFeePaisa": { "type": "integer" },
+        "waiverPaisa": { "type": "integer" },
+        "netAfterWaiverPaisa": { "type": "integer" },
+        "effectiveBillingMonth": { "type": "string", "maxLength": 16 },
+        "reasonBn": { "type": "string", "minLength": 2, "maxLength": 260 },
+        "approvalStatus": { "type": "string", "enum": ["pending", "approved", "rejected"], "maxLength": 20 },
+        "requestedByNameBn": { "type": "string", "maxLength": 120 },
+        "decidedByNameBn": { "type": "string", "maxLength": 120 },
+        "decisionNoteBn": { "type": "string", "maxLength": 260 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "madrasaId",
+        "studentId",
+        "fullNameBn",
+        "classNameBn",
+        "waiverType",
+        "waiverPaisa",
+        "effectiveBillingMonth",
+        "reasonBn",
+        "approvalStatus",
+        "ownerUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ExpenseDoc": {
+      "title": "ExpenseDoc",
+      "description": "Madrasa expense voucher entry for daily and monthly cashbook accounting",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "madrasaId": { "type": "string", "enum": ["al_hera_dakhil"], "maxLength": 40 },
+        "voucherNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "expenseDate": { "type": "string", "minLength": 10, "maxLength": 12 },
+        "category": { "type": "string", "enum": ["salary", "boarding_bazar", "utilities", "maintenance_rent", "books_stationery", "other"], "maxLength": 30 },
+        "titleBn": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "amountPaisa": { "type": "integer" },
+        "paymentMethod": { "type": "string", "enum": ["cash", "bkash", "nagad", "bank", "other"], "maxLength": 20 },
+        "paidToBn": { "type": "string", "maxLength": 140 },
+        "noteBn": { "type": "string", "maxLength": 260 },
+        "recordedByNameBn": { "type": "string", "maxLength": 120 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "madrasaId",
+        "voucherNumber",
+        "expenseDate",
+        "category",
+        "titleBn",
+        "amountPaisa",
+        "paymentMethod",
+        "recordedByNameBn",
+        "ownerUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ConnectionCheckDoc": {
+      "title": "ConnectionCheckDoc",
+      "description": "Read-only connection verification document",
+      "type": "object",
+      "properties": {
+        "ok": { "type": "boolean" }
+      }
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminMember" },
+      "description": "Authorized admin records"
+    },
+    "/staff_invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/StaffInvite" },
+      "description": "Admin-managed Gmail access invitations"
+    },
+    "/staff_members/{uid}": {
+      "schema": { "$ref": "#/entities/StaffMember" },
+      "description": "Activated staff accounts for multi-device Firestore sync"
+    },
+    "/madrasa_profiles/{madrasaId}": {
+      "schema": { "$ref": "#/entities/MadrasaProfileDoc" },
+      "description": "Institution branding settings"
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/StudentDoc" },
+      "description": "Student roster and monthly fee configs"
+    },
+    "/fee_schedules/{scheduleId}": {
+      "schema": { "$ref": "#/entities/FeeScheduleDoc" },
+      "description": "Effective-dated fee schedules"
+    },
+    "/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/InvoiceDoc" },
+      "description": "Monthly fee invoices"
+    },
+    "/receipts/{receiptId}": {
+      "schema": { "$ref": "#/entities/ReceiptDoc" },
+      "description": "Immutable issued fee receipts"
+    },
+    "/waivers/{waiverId}": {
+      "schema": { "$ref": "#/entities/WaiverDoc" },
+      "description": "Fee waiver requests and approvals"
+    },
+    "/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/ExpenseDoc" },
+      "description": "Madrasa expense vouchers for cashbook accounting"
+    },
+    "/test/{docId}": {
+      "schema": { "$ref": "#/entities/ConnectionCheckDoc" },
+      "description": "Firestore connectivity check path"
+    }
+  }
+}

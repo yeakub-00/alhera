@@ -1,0 +1,30 @@
+{
+  "expo": {
+    "name": "মাদ্রাসা ফি ম্যানেজার",
+    "slug": "madrasa-fee-manager",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "madrasafeemanager",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "splash": {
+      "backgroundColor": "#0B5D3B",
+      "resizeMode": "contain"
+    },
+    "android": {
+      "package": "com.madrasa.feemanager",
+      "edgeToEdgeEnabled": true,
+      "adaptiveIcon": {
+        "backgroundColor": "#0B5D3B"
+      },
+      "softwareKeyboardLayoutMode": "resize"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-font"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

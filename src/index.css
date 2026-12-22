@@ -1,0 +1,119 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: "Kalpurush";
+  src: url("/fonts/kalpurush.ttf") format("truetype");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@theme {
+  --font-sans: "Kalpurush", "Noto Sans Bengali", "SolaimanLipi", system-ui, -apple-system, sans-serif;
+  --color-brand-50: #ECFDF5;
+  --color-brand-100: #D1FAE5;
+  --color-brand-200: #A7F3D0;
+  --color-brand-600: #147A50;
+  --color-brand-700: #0B5D3B;
+  --color-brand-800: #08472D;
+  --color-brand-900: #053220;
+  --color-canvas: #F6F7F6;
+  --color-surface: #FFFFFF;
+  --color-raised: #F1F2F1;
+  --color-line: #E3E6E4;
+  --color-line-strong: #CFD4D1;
+  --color-ink: #161D19;
+  --color-ink-secondary: #4A524D;
+  --color-ink-muted: #666E69;
+  --ease-ui: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@layer base {
+  html {
+    font-family: "Kalpurush", "Noto Sans Bengali", "SolaimanLipi", system-ui, sans-serif;
+    /* Slightly larger root scale (+1px base -> ~17px) for crisp Kalpurush optical legibility */
+    font-size: 17px;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    background-color: #F6F7F6;
+    color: #161D19;
+    line-height: 1.65;
+    font-feature-settings: "tnum" 1;
+    overflow-x: hidden;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+.tabular-nums-bn {
+  font-variant-numeric: tabular-nums;
+}
+
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.scrollbar-none,
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.scrollbar-none::-webkit-scrollbar,
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@media screen {
+  #mfm-print-portal {
+    display: none !important;
+  }
+}
+
+@media print {
+  html,
+  body {
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  body.mfm-printing-portal > *:not(#mfm-print-portal) {
+    display: none !important;
+  }
+
+  body.mfm-printing-portal #mfm-print-portal {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #0f1f18 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

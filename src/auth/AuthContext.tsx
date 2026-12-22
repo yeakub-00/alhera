@@ -1,0 +1,363 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
+import { signInWithGooglePopup, signOutFirebase } from '../lib/firebase';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import {
+  loginWithGoogleTokenOnServer,
+  loginWithServer,
+  logoutFromServer,
+  updateOwnCredentialsOnServer,
+} from '../services/authService';
+import { ensureCloudStaffAuthorization } from '../services/firestoreSyncService';
+import { queryClient } from '../services/queryClient';
+import type { UpdateOwnCredentialsPayload, UserProfile, UserRole } from '../types';
+import { clearAccessToken, setAccessToken } from './tokenMemory';
+
+interface ProfileRow {
+  id: string;
+  email: string | null;
+  full_name_bn: string;
+  phone: string | null;
+  role: UserRole;
+  is_active: boolean;
+}
+
+export interface AuthContextValue {
+  readonly profile: UserProfile | null;
+  readonly isLoading: boolean;
+  readonly isRecoveryMode: boolean;
+  readonly isPreviewAuthMode: boolean;
+  readonly authError: string | null;
+  signInWithPassword(identifier: string, password: string): Promise<void>;
+  signInWithGoogle(): Promise<void>;
+  updateOwnCredentials(payload: UpdateOwnCredentialsPayload): Promise<UserProfile>;
+  requestPasswordReset(email: string): Promise<void>;
+  updatePassword(newPassword: string): Promise<void>;
+  signOut(): Promise<void>;
+  clearAuthError(): void;
+  exitRecoveryMode(): void;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+function mapAuthErrorToBengali(message: string): string {
+  const lower = message.toLowerCase();
+  if (lower.includes('invalid login credentials')) {
+    return 'মোবাইল নম্বর/ইমেইল অথবা পাসওয়ার্ড সঠিক নয়। অনুগ্রহ করে পুনরায় যাচাই করুন।';
+  }
+  if (lower.includes('email not confirmed')) {
+    return 'আপনার ইমেইল ঠিকানা এখনো যাচাই করা হয়নি। ইনবক্স পরীক্ষা করুন।';
+  }
+  if (lower.includes('rate limit') || lower.includes('too many requests')) {
+    return 'অতিরিক্ত চেষ্টার কারণে সাময়িকভাবে স্থগিত করা হয়েছে। কিছুক্ষণ পর আবার চেষ্টা করুন।';
+  }
+  if (lower.includes('network') || lower.includes('fetch')) {
+    return 'ইন্টারনেট সংযোগে সমস্যা হয়েছে। সংযোগ পরীক্ষা করে পুনরায় চেষ্টা করুন।';
+  }
+  return message || 'প্রবেশ প্রক্রিয়ায় ত্রুটি হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।';
+}
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [isLoading, setIsLoading] = useState<boolean>(isSupabaseConfigured);
+  const [isRecoveryMode, setIsRecoveryMode] = useState<boolean>(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const loadUserProfile = useCallback(async (userId: string) => {
+    if (!supabase) return;
+
+    const { data, error } = await supabase
+      .from('user_profiles')
+      .select('id, email, full_name_bn, phone, role, is_active')
+      .eq('id', userId)
+      .single<ProfileRow>();
+
+    if (error || !data) {
+      await supabase.auth.signOut();
+      setProfile(null);
+      setAuthError('আপনার ব্যবহারকারী প্রোফাইল পাওয়া যায়নি। অ্যাডমিনের সাথে যোগাযোগ করুন।');
+      return;
+    }
+
+    if (!data.is_active) {
+      await supabase.auth.signOut();
+      setProfile(null);
+      setAuthError('আপনার অ্যাকাউন্টটি নিষ্ক্রিয় করা হয়েছে। অনুগ্রহ করে অ্যাডমিনের সাথে যোগাযোগ করুন।');
+      return;
+    }
+
+    setAuthError(null);
+    setProfile({
+      id: data.id,
+      email: data.email,
+      fullNameBn: data.full_name_bn,
+      phone: data.phone,
+      role: data.role,
+      isActive: data.is_active,
+    });
+  }, []);
+
+  useEffect(() => {
+    const client = supabase;
+    if (!client) {
+      setIsLoading(false);
+      return;
+    }
+
+    let mounted = true;
+
+    const bootstrapSession = async () => {
+      try {
+        const { data, error } = await client.auth.getSession();
+        if (!mounted) return;
+        if (error) {
+          setAuthError('সেশন যাচাই করতে সমস্যা হয়েছে। পুনরায় লগইন করুন।');
+          setProfile(null);
+          return;
+        }
+        if (data.session?.user) {
+          await loadUserProfile(data.session.user.id);
+        } else {
+          setProfile(null);
+        }
+      } finally {
+        if (mounted) {
+          setIsLoading(false);
+        }
+      }
+    };
+
+    void bootstrapSession();
+
+    const { data: listener } = client.auth.onAuthStateChange((event, session) => {
+      if (!mounted) return;
+
+      if (event === 'PASSWORD_RECOVERY') {
+        setIsRecoveryMode(true);
+      }
+
+      if (event === 'SIGNED_OUT' || !session?.user) {
+        setProfile(null);
+        clearAccessToken();
+        queryClient.clear();
+        return;
+      }
+
+      if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
+        void loadUserProfile(session.user.id);
+      }
+    });
+
+    return () => {
+      mounted = false;
+      listener.subscription.unsubscribe();
+    };
+  }, [loadUserProfile]);
+
+  const signInWithPassword = useCallback(
+    async (identifier: string, password: string) => {
+      setAuthError(null);
+
+      if (!supabase) {
+        try {
+          const result = await loginWithServer(identifier.trim(), password);
+          setAccessToken(result.accessToken);
+          setIsRecoveryMode(false);
+          setProfile(result.user);
+          return;
+        } catch (err) {
+          clearAccessToken();
+          const msg =
+            err instanceof Error
+              ? err.message
+              : 'মোবাইল নম্বর/ইমেইল অথবা পাসওয়ার্ড সঠিক নয়।';
+          setAuthError(msg);
+          throw new Error(msg);
+        }
+      }
+
+      const normalizedEmail = identifier.trim().toLowerCase();
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: normalizedEmail,
+        password,
+      });
+
+      if (error || !data.user) {
+        const localized = mapAuthErrorToBengali(error?.message ?? '');
+        setAuthError(localized);
+        throw new Error(localized);
+      }
+
+      await loadUserProfile(data.user.id);
+    },
+    [loadUserProfile]
+  );
+
+  const signInWithGoogle = useCallback(async () => {
+    setAuthError(null);
+    try {
+      const fbUser = await signInWithGooglePopup();
+      const cloudAuth = await ensureCloudStaffAuthorization(fbUser);
+      if (!cloudAuth.authorized) {
+        await signOutFirebase().catch(() => undefined);
+        const msg =
+          cloudAuth.reasonBn ??
+          'এই গুগল অ্যাকাউন্টটি মাদ্রাসার জন্য অনুমোদিত নয়।';
+        setAuthError(msg);
+        throw new Error(msg);
+      }
+
+      const idToken = await fbUser.getIdToken(true);
+      const result = await loginWithGoogleTokenOnServer(idToken);
+      setAccessToken(result.accessToken);
+      setIsRecoveryMode(false);
+      setProfile(result.user);
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : '';
+      let msg = raw || 'গুগল অ্যাকাউন্ট দিয়ে প্রবেশ করা যায়নি।';
+      if (raw.includes('popup-closed-by-user')) {
+        msg = 'গুগল সাইন-ইন পপআপ বন্ধ করা হয়েছে। পুনরায় চেষ্টা করুন।';
+      } else if (raw.includes('popup-blocked')) {
+        msg = 'ব্রাউজার পপআপ ব্লক করেছে। পপআপ অনুমতি দিয়ে আবার চেষ্টা করুন।';
+      }
+      setAuthError(msg);
+      throw new Error(msg);
+    }
+  }, []);
+
+  const updateOwnCredentials = useCallback(
+    async (payload: UpdateOwnCredentialsPayload): Promise<UserProfile> => {
+      setAuthError(null);
+
+      if (!supabase) {
+        const result = await updateOwnCredentialsOnServer(payload);
+        if (result.accessToken) {
+          setAccessToken(result.accessToken);
+        }
+        setProfile(result.user);
+        return result.user;
+      }
+
+      if (!profile) {
+        throw new Error('অনুমোদিত সেশন পাওয়া যায়নি।');
+      }
+      if (payload.newPassword) {
+        const { error } = await supabase.auth.updateUser({ password: payload.newPassword });
+        if (error) {
+          throw new Error(mapAuthErrorToBengali(error.message));
+        }
+      }
+      const nextProfile: UserProfile = {
+        ...profile,
+        fullNameBn: payload.fullNameBn?.trim() || profile.fullNameBn,
+        phone: payload.phone?.trim() || profile.phone,
+        email: payload.email !== undefined ? payload.email : profile.email,
+      };
+      setProfile(nextProfile);
+      return nextProfile;
+    },
+    [profile]
+  );
+
+  const requestPasswordReset = useCallback(async (email: string) => {
+    setAuthError(null);
+
+    if (!supabase) {
+      return;
+    }
+
+    const redirectTo = `${window.location.origin}/`;
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
+      redirectTo,
+    });
+
+    if (error) {
+      const localized = mapAuthErrorToBengali(error.message);
+      setAuthError(localized);
+      throw new Error(localized);
+    }
+  }, []);
+
+  const updatePassword = useCallback(async (newPassword: string) => {
+    setAuthError(null);
+
+    if (!supabase) {
+      setIsRecoveryMode(false);
+      return;
+    }
+
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    if (error) {
+      const localized = mapAuthErrorToBengali(error.message);
+      setAuthError(localized);
+      throw new Error(localized);
+    }
+    setIsRecoveryMode(false);
+  }, []);
+
+  const signOut = useCallback(async () => {
+    setAuthError(null);
+    setIsRecoveryMode(false);
+    if (supabase) {
+      await supabase.auth.signOut();
+    } else {
+      await logoutFromServer();
+    }
+    await signOutFirebase().catch(() => undefined);
+    clearAccessToken();
+    setProfile(null);
+    queryClient.clear();
+  }, []);
+
+  const clearAuthError = useCallback(() => setAuthError(null), []);
+  const exitRecoveryMode = useCallback(() => setIsRecoveryMode(false), []);
+
+  const value = useMemo<AuthContextValue>(
+    () => ({
+      profile,
+      isLoading,
+      isRecoveryMode,
+      isPreviewAuthMode: !isSupabaseConfigured,
+      authError,
+      signInWithPassword,
+      signInWithGoogle,
+      updateOwnCredentials,
+      requestPasswordReset,
+      updatePassword,
+      signOut,
+      clearAuthError,
+      exitRecoveryMode,
+    }),
+    [
+      profile,
+      isLoading,
+      isRecoveryMode,
+      authError,
+      signInWithPassword,
+      signInWithGoogle,
+      updateOwnCredentials,
+      requestPasswordReset,
+      updatePassword,
+      signOut,
+      clearAuthError,
+      exitRecoveryMode,
+    ]
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+export function useAuth(): AuthContextValue {
+  const ctx = useContext(AuthContext);
+  if (!ctx) {
+    throw new Error('useAuth must be used inside AuthProvider');
+  }
+  return ctx;
+}

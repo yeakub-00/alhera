@@ -1,0 +1,584 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'mollabrothers157@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isActiveStaffDoc() {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/staff_members/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/staff_members/$(request.auth.uid)).data.isActive == true &&
+        get(/databases/$(database)/documents/staff_members/$(request.auth.uid)).data.madrasaId == 'al_hera_dakhil';
+    }
+
+    function isStaff() {
+      return isAdmin() || isActiveStaffDoc();
+    }
+
+    function isCollectorStaff() {
+      return isAdmin() || (
+        isActiveStaffDoc() &&
+        get(/databases/$(database)/documents/staff_members/$(request.auth.uid)).data.role in ['admin', 'accountant']
+      );
+    }
+
+    function isValidStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalStr(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidOptionalInt(data, key, minVal, maxVal) {
+      return !(key in data) || (data[key] is int && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    function isValidMadrasaTenant(data) {
+      return 'madrasaId' in data && data.madrasaId == 'al_hera_dakhil';
+    }
+
+    function studentExistsOrCreated(studentId) {
+      return exists(/databases/$(database)/documents/students/$(studentId)) ||
+        existsAfter(/databases/$(database)/documents/students/$(studentId));
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidAdminMember(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'madrasaId', 'ownerUid', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'madrasaId', 'ownerUid', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.uid == uid &&
+        isValidStr(data.email, 5, 160) &&
+        isValidStr(data.displayName, 1, 120) &&
+        isValidMadrasaTenant(data) &&
+        isValidStr(data.ownerUid, 1, 128) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidStaffInvite(data, inviteId) {
+      return data.keys().hasAll(['id', 'email', 'fullNameBn', 'role', 'isActive', 'madrasaId', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'email', 'fullNameBn', 'role', 'isActive', 'madrasaId', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.id == inviteId &&
+        isValidStr(data.email, 5, 160) &&
+        isValidStr(data.fullNameBn, 1, 120) &&
+        data.role in ['admin', 'accountant', 'viewer'] &&
+        data.isActive is bool &&
+        isValidMadrasaTenant(data) &&
+        isValidStr(data.ownerUid, 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStaffMember(data, uid) {
+      return data.keys().hasAll(['uid', 'inviteId', 'email', 'fullNameBn', 'role', 'isActive', 'madrasaId', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'inviteId', 'email', 'fullNameBn', 'role', 'isActive', 'madrasaId', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.uid == uid &&
+        isValidId(data.inviteId) &&
+        isValidStr(data.email, 5, 160) &&
+        isValidStr(data.fullNameBn, 1, 120) &&
+        data.role in ['admin', 'accountant', 'viewer'] &&
+        data.isActive is bool &&
+        isValidMadrasaTenant(data) &&
+        isValidStr(data.ownerUid, 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMadrasaProfile(data, madrasaId) {
+      return madrasaId == 'al_hera_dakhil' &&
+        data.keys().hasAll(['madrasaId', 'madrasaNameBn', 'addressBn', 'phoneBn', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['madrasaId', 'madrasaNameBn', 'madrasaTaglineBn', 'addressBn', 'phoneBn', 'email', 'footerNoteBn', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        isValidMadrasaTenant(data) &&
+        isValidStr(data.madrasaNameBn, 2, 160) &&
+        isValidOptionalStr(data, 'madrasaTaglineBn', 200) &&
+        isValidStr(data.addressBn, 2, 250) &&
+        isValidStr(data.phoneBn, 4, 100) &&
+        isValidOptionalStr(data, 'email', 160) &&
+        isValidOptionalStr(data, 'footerNoteBn', 260) &&
+        isValidStr(data.ownerUid, 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStudent(data, studentId) {
+      return data.keys().hasAll([
+          'id', 'madrasaId', 'studentCode', 'fullNameBn', 'guardianPhone',
+          'classNameBn', 'status', 'isArchived', 'customMonthlyFeePaisa',
+          'isActive', 'ownerUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'madrasaId', 'studentCode', 'fullNameBn', 'fatherNameBn',
+          'guardianNameBn', 'guardianPhone', 'classNameBn', 'sectionNameBn',
+          'admissionDate', 'status', 'isArchived', 'isResidential',
+          'customMonthlyFeePaisa', 'customBoardingFeePaisa', 'waiverPaisa',
+          'isActive', 'ownerUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == studentId &&
+        isValidMadrasaTenant(data) &&
+        isValidStr(data.studentCode, 2, 40) &&
+        isValidStr(data.fullNameBn, 1, 140) &&
+        isValidOptionalStr(data, 'fatherNameBn', 140) &&
+        isValidOptionalStr(data, 'guardianNameBn', 140) &&
+        isValidStr(data.guardianPhone, 0, 32) &&
+        isValidStr(data.classNameBn, 1, 80) &&
+        isValidOptionalStr(data, 'sectionNameBn', 60) &&
+        isValidOptionalStr(data, 'admissionDate', 20) &&
+        data.status in ['active', 'inactive', 'transferred'] &&
+        data.isArchived is bool &&
+        (!('isResidential' in data) || data.isResidential is bool) &&
+        data.customMonthlyFeePaisa is int && data.customMonthlyFeePaisa >= 0 && data.customMonthlyFeePaisa <= 50000000 &&
+        isValidOptionalInt(data, 'customBoardingFeePaisa', 0, 50000000) &&
+        isValidOptionalInt(data, 'waiverPaisa', 0, 50000000) &&
+        data.isActive is bool &&
+        isValidStr(data.ownerUid, 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFeeSchedule(data, scheduleId) {
+      return data.keys().hasAll([
+          'id', 'madrasaId', 'recordType', 'effectiveNetFeePaisa',
+          'effectiveFromMonth', 'ownerUid', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'madrasaId', 'recordType', 'studentId', 'classNameBn',
+          'feeMode', 'baseFeePaisa', 'waiverType', 'waiverPaisa',
+          'effectiveNetFeePaisa', 'effectiveFromMonth', 'reasonBn',
+          'createdByNameBn', 'ownerUid', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == scheduleId &&
+        isValidMadrasaTenant(data) &&
+        data.recordType in ['class_default', 'student_schedule'] &&
+        isValidOptionalStr(data, 'studentId', 128) &&
+        isValidOptionalStr(data, 'classNameBn', 80) &&
+        (!('feeMode' in data) || data.feeMode in ['class_default', 'custom_override', 'full_waiver']) &&
+        isValidOptionalInt(data, 'baseFeePaisa', 0, 50000000) &&
+        (!('waiverType' in data) || data.waiverType in ['none', 'partial', 'full']) &&
+        isValidOptionalInt(data, 'waiverPaisa', 0, 50000000) &&
+        data.effectiveNetFeePaisa is int && data.effectiveNetFeePaisa >= 0 && data.effectiveNetFeePaisa <= 50000000 &&
+        isValidStr(data.effectiveFromMonth, 7, 12) &&
+        isValidOptionalStr(data, 'reasonBn', 260) &&
+        isValidOptionalStr(data, 'createdByNameBn', 120) &&
+        isValidStr(data.ownerUid, 1, 128) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidInvoice(data, invoiceId) {
+      return data.keys().hasAll([
+          'id', 'madrasaId', 'studentId', 'billingMonth', 'invoiceMonth',
+          'grossFeePaisa', 'waiverPaisa', 'netPayablePaisa', 'totalPaidPaisa',
+          'status', 'ownerUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'madrasaId', 'studentId', 'studentCode', 'fullNameBn',
+          'classNameBn', 'billingMonth', 'invoiceMonth', 'feeMode',
+          'waiverType', 'grossFeePaisa', 'waiverPaisa', 'netPayablePaisa',
+          'totalPaidPaisa', 'status', 'lockedAtIso', 'ownerUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == invoiceId &&
+        isValidMadrasaTenant(data) &&
+        isValidId(data.studentId) &&
+        isValidOptionalStr(data, 'studentCode', 40) &&
+        isValidOptionalStr(data, 'fullNameBn', 140) &&
+        isValidOptionalStr(data, 'classNameBn', 80) &&
+        isValidStr(data.billingMonth, 7, 16) &&
+        isValidStr(data.invoiceMonth, 7, 12) &&
+        (!('feeMode' in data) || data.feeMode in ['class_default', 'custom_override', 'full_waiver']) &&
+        (!('waiverType' in data) || data.waiverType in ['none', 'partial', 'full']) &&
+        data.grossFeePaisa is int && data.grossFeePaisa >= 0 && data.grossFeePaisa <= 50000000 &&
+        data.waiverPaisa is int && data.waiverPaisa >= 0 && data.waiverPaisa <= 50000000 &&
+        data.netPayablePaisa is int && data.netPayablePaisa >= 0 && data.netPayablePaisa <= 50000000 &&
+        data.totalPaidPaisa is int && data.totalPaidPaisa >= 0 && data.totalPaidPaisa <= 50000000 &&
+        data.status in ['paid', 'partial', 'unpaid'] &&
+        isValidOptionalStr(data, 'lockedAtIso', 40) &&
+        isValidStr(data.ownerUid, 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReceipt(data, receiptId) {
+      return data.keys().hasAll([
+          'id', 'madrasaId', 'paymentId', 'receiptNumber', 'studentId',
+          'studentNameBn', 'classNameBn', 'paymentDateIso',
+          'amountReceivedPaisa', 'remainingBalancePaisa', 'paymentMethod',
+          'receiverNameBn', 'ownerUid', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'madrasaId', 'paymentId', 'receiptNumber', 'studentId',
+          'studentCode', 'studentNameBn', 'fatherNameBn', 'guardianPhone',
+          'classNameBn', 'paymentDateIso', 'tuitionMonthLabelBn',
+          'amountReceivedPaisa', 'remainingBalancePaisa', 'paymentMethod',
+          'transactionRef', 'noteBn', 'receiverNameBn', 'billingMonths',
+          'feeItems', 'allocations', 'ownerUid', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == receiptId &&
+        isValidMadrasaTenant(data) &&
+        isValidId(data.paymentId) &&
+        isValidStr(data.receiptNumber, 1, 40) &&
+        isValidId(data.studentId) &&
+        isValidOptionalStr(data, 'studentCode', 40) &&
+        isValidStr(data.studentNameBn, 1, 140) &&
+        isValidOptionalStr(data, 'fatherNameBn', 140) &&
+        isValidOptionalStr(data, 'guardianPhone', 32) &&
+        isValidStr(data.classNameBn, 1, 80) &&
+        isValidStr(data.paymentDateIso, 8, 40) &&
+        isValidOptionalStr(data, 'tuitionMonthLabelBn', 120) &&
+        data.amountReceivedPaisa is int && data.amountReceivedPaisa > 0 && data.amountReceivedPaisa <= 50000000 &&
+        data.remainingBalancePaisa is int && data.remainingBalancePaisa >= 0 && data.remainingBalancePaisa <= 50000000 &&
+        data.paymentMethod in ['cash', 'bkash', 'nagad', 'bank', 'other', 'rocket'] &&
+        isValidOptionalStr(data, 'transactionRef', 80) &&
+        isValidOptionalStr(data, 'noteBn', 260) &&
+        isValidStr(data.receiverNameBn, 1, 120) &&
+        (!('billingMonths' in data) || (data.billingMonths is list && data.billingMonths.size() <= 36 && (data.billingMonths.size() == 0 || data.billingMonths[0] is string))) &&
+        (!('feeItems' in data) || (data.feeItems is list && data.feeItems.size() <= 20 && (data.feeItems.size() == 0 || data.feeItems[0] is map))) &&
+        (!('allocations' in data) || (data.allocations is list && data.allocations.size() <= 36 && (data.allocations.size() == 0 || data.allocations[0] is map))) &&
+        isValidStr(data.ownerUid, 1, 128) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidWaiver(data, waiverId) {
+      return data.keys().hasAll([
+          'id', 'madrasaId', 'studentId', 'fullNameBn', 'classNameBn',
+          'waiverType', 'waiverPaisa', 'effectiveBillingMonth', 'reasonBn',
+          'approvalStatus', 'ownerUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'madrasaId', 'studentId', 'studentCode', 'fullNameBn',
+          'classNameBn', 'waiverType', 'baseFeePaisa', 'waiverPaisa',
+          'netAfterWaiverPaisa', 'effectiveBillingMonth', 'reasonBn',
+          'approvalStatus', 'requestedByNameBn', 'decidedByNameBn',
+          'decisionNoteBn', 'ownerUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == waiverId &&
+        isValidMadrasaTenant(data) &&
+        isValidId(data.studentId) &&
+        isValidOptionalStr(data, 'studentCode', 40) &&
+        isValidStr(data.fullNameBn, 1, 140) &&
+        isValidStr(data.classNameBn, 1, 80) &&
+        data.waiverType in ['full', 'partial'] &&
+        isValidOptionalInt(data, 'baseFeePaisa', 0, 50000000) &&
+        data.waiverPaisa is int && data.waiverPaisa >= 0 && data.waiverPaisa <= 50000000 &&
+        isValidOptionalInt(data, 'netAfterWaiverPaisa', 0, 50000000) &&
+        isValidStr(data.effectiveBillingMonth, 7, 16) &&
+        isValidStr(data.reasonBn, 2, 260) &&
+        data.approvalStatus in ['pending', 'approved', 'rejected'] &&
+        isValidOptionalStr(data, 'requestedByNameBn', 120) &&
+        isValidOptionalStr(data, 'decidedByNameBn', 120) &&
+        isValidOptionalStr(data, 'decisionNoteBn', 260) &&
+        isValidStr(data.ownerUid, 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidExpense(data, expenseId) {
+      return data.keys().hasAll([
+          'id', 'madrasaId', 'voucherNumber', 'expenseDate', 'category',
+          'titleBn', 'amountPaisa', 'paymentMethod', 'recordedByNameBn',
+          'ownerUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'madrasaId', 'voucherNumber', 'expenseDate', 'category',
+          'titleBn', 'amountPaisa', 'paymentMethod', 'paidToBn', 'noteBn',
+          'recordedByNameBn', 'ownerUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == expenseId &&
+        isValidMadrasaTenant(data) &&
+        isValidStr(data.voucherNumber, 1, 40) &&
+        isValidStr(data.expenseDate, 10, 12) &&
+        data.category in ['salary', 'boarding_bazar', 'utilities', 'maintenance_rent', 'books_stationery', 'other'] &&
+        isValidStr(data.titleBn, 2, 180) &&
+        data.amountPaisa is int && data.amountPaisa > 0 && data.amountPaisa <= 50000000 &&
+        data.paymentMethod in ['cash', 'bkash', 'nagad', 'bank', 'other'] &&
+        isValidOptionalStr(data, 'paidToBn', 140) &&
+        isValidOptionalStr(data, 'noteBn', 260) &&
+        isValidStr(data.recordedByNameBn, 1, 120) &&
+        isValidStr(data.ownerUid, 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules (Ordered: Auth -> Static Validation -> Relational Checks) ---
+
+    // 1. Admins registry
+    match /admins/{uid} {
+      allow get: if isVerifiedUser() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin() && existing().madrasaId == 'al_hera_dakhil';
+      allow create: if isVerifiedUser() &&
+        isValidId(uid) &&
+        isValidAdminMember(incoming(), uid) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        isAdmin();
+      allow update, delete: if false;
+    }
+
+    // 2. Staff Gmail invites (created & managed solely by admins)
+    match /staff_invites/{inviteId} {
+      allow get: if isVerifiedUser() && isValidId(inviteId) && (
+        isAdmin() ||
+        existing().email == request.auth.token.email
+      );
+      allow list: if isVerifiedUser() && (
+        (isAdmin() && existing().madrasaId == 'al_hera_dakhil') ||
+        existing().email == request.auth.token.email
+      );
+      allow create: if isVerifiedUser() &&
+        isValidId(inviteId) &&
+        isValidStaffInvite(incoming(), inviteId) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isVerifiedUser() &&
+        isValidId(inviteId) &&
+        isValidStaffInvite(incoming(), inviteId) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['fullNameBn', 'role', 'isActive', 'updatedAt']) &&
+        isAdmin();
+      allow delete: if isValidId(inviteId) && isAdmin();
+    }
+
+    // 3. Activated staff accounts (self-claim ONLY if matching an active admin-issued StaffInvite)
+    match /staff_members/{uid} {
+      allow get: if isVerifiedUser() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin() && existing().madrasaId == 'al_hera_dakhil';
+      allow create: if isVerifiedUser() &&
+        isValidId(uid) &&
+        isValidStaffMember(incoming(), uid) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() || (
+            request.auth.uid == uid &&
+            incoming().email == request.auth.token.email &&
+            exists(/databases/$(database)/documents/staff_invites/$(incoming().inviteId)) &&
+            get(/databases/$(database)/documents/staff_invites/$(incoming().inviteId)).data.isActive == true &&
+            get(/databases/$(database)/documents/staff_invites/$(incoming().inviteId)).data.email == request.auth.token.email &&
+            incoming().role == get(/databases/$(database)/documents/staff_invites/$(incoming().inviteId)).data.role
+          )
+        );
+      allow update: if isVerifiedUser() &&
+        isValidId(uid) &&
+        isValidStaffMember(incoming(), uid) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['fullNameBn', 'role', 'isActive', 'updatedAt']) &&
+        isAdmin();
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // 4. Institutional profile
+    match /madrasa_profiles/{madrasaId} {
+      allow get: if isValidId(madrasaId) && madrasaId == 'al_hera_dakhil' && isStaff();
+      allow list: if isStaff() && existing().madrasaId == 'al_hera_dakhil';
+      allow create: if isVerifiedUser() &&
+        isValidId(madrasaId) &&
+        isValidMadrasaProfile(incoming(), madrasaId) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isVerifiedUser() &&
+        isValidId(madrasaId) &&
+        isValidMadrasaProfile(incoming(), madrasaId) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'madrasaNameBn', 'madrasaTaglineBn', 'addressBn', 'phoneBn', 'email', 'footerNoteBn', 'updatedAt'
+        ]) &&
+        isAdmin();
+      allow delete: if false;
+    }
+
+    // 5. Students roster
+    match /students/{studentId} {
+      allow get: if isValidId(studentId) && isStaff();
+      allow list: if isStaff() && existing().madrasaId == 'al_hera_dakhil';
+      allow create: if isVerifiedUser() &&
+        isValidId(studentId) &&
+        isValidStudent(incoming(), studentId) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isCollectorStaff();
+      allow update: if isVerifiedUser() &&
+        isValidId(studentId) &&
+        isValidStudent(incoming(), studentId) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isCollectorStaff() &&
+        (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'fullNameBn', 'fatherNameBn', 'guardianNameBn', 'guardianPhone',
+            'classNameBn', 'sectionNameBn', 'admissionDate', 'status',
+            'isArchived', 'isResidential', 'customMonthlyFeePaisa',
+            'customBoardingFeePaisa', 'waiverPaisa', 'isActive', 'updatedAt'
+          ])
+        );
+      allow delete: if isValidId(studentId) && isAdmin();
+    }
+
+    // 6. Effective-dated fee schedules (append-only)
+    match /fee_schedules/{scheduleId} {
+      allow get: if isValidId(scheduleId) && isStaff();
+      allow list: if isStaff() && existing().madrasaId == 'al_hera_dakhil';
+      allow create: if isVerifiedUser() &&
+        isValidId(scheduleId) &&
+        isValidFeeSchedule(incoming(), scheduleId) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        isAdmin();
+      allow update, delete: if false;
+    }
+
+    // 7. Monthly invoices
+    match /invoices/{invoiceId} {
+      allow get: if isValidId(invoiceId) && isStaff();
+      allow list: if isStaff() && existing().madrasaId == 'al_hera_dakhil';
+      allow create: if isVerifiedUser() &&
+        isValidId(invoiceId) &&
+        isValidInvoice(incoming(), invoiceId) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isCollectorStaff() &&
+        studentExistsOrCreated(incoming().studentId);
+      allow update: if isVerifiedUser() &&
+        isValidId(invoiceId) &&
+        isValidInvoice(incoming(), invoiceId) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().studentId == existing().studentId &&
+        incoming().billingMonth == existing().billingMonth &&
+        incoming().invoiceMonth == existing().invoiceMonth &&
+        incoming().grossFeePaisa == existing().grossFeePaisa &&
+        incoming().waiverPaisa == existing().waiverPaisa &&
+        incoming().netPayablePaisa == existing().netPayablePaisa &&
+        isCollectorStaff() &&
+        (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['totalPaidPaisa', 'status', 'updatedAt'])
+        );
+      allow delete: if false;
+    }
+
+    // 8. Immutable financial receipts
+    match /receipts/{receiptId} {
+      allow get: if isValidId(receiptId) && isStaff();
+      allow list: if isStaff() && existing().madrasaId == 'al_hera_dakhil';
+      allow create: if isVerifiedUser() &&
+        isValidId(receiptId) &&
+        isValidReceipt(incoming(), receiptId) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        isCollectorStaff() &&
+        studentExistsOrCreated(incoming().studentId);
+      allow update, delete: if false;
+    }
+
+    // 9. Fee waivers (terminal state locked once approved/rejected)
+    match /waivers/{waiverId} {
+      allow get: if isValidId(waiverId) && isStaff();
+      allow list: if isStaff() && existing().madrasaId == 'al_hera_dakhil';
+      allow create: if isVerifiedUser() &&
+        isValidId(waiverId) &&
+        isValidWaiver(incoming(), waiverId) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isCollectorStaff() &&
+        studentExistsOrCreated(incoming().studentId) &&
+        (incoming().approvalStatus == 'pending' || isAdmin());
+      allow update: if isVerifiedUser() &&
+        isValidId(waiverId) &&
+        isValidWaiver(incoming(), waiverId) &&
+        existing().approvalStatus == 'pending' &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['approvalStatus', 'decidedByNameBn', 'decisionNoteBn', 'updatedAt']) &&
+        isAdmin();
+      allow delete: if false;
+    }
+
+    // 10. Madrasa expenses (income-expense cashbook)
+    match /expenses/{expenseId} {
+      allow get: if isValidId(expenseId) && isStaff();
+      allow list: if isStaff() && existing().madrasaId == 'al_hera_dakhil';
+      allow create: if isVerifiedUser() &&
+        isValidId(expenseId) &&
+        isValidExpense(incoming(), expenseId) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isCollectorStaff();
+      allow update: if isVerifiedUser() &&
+        isValidId(expenseId) &&
+        isValidExpense(incoming(), expenseId) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['expenseDate', 'category', 'titleBn', 'amountPaisa', 'paymentMethod', 'paidToBn', 'noteBn', 'updatedAt']) &&
+        isAdmin();
+      allow delete: if isValidId(expenseId) && isAdmin();
+    }
+
+    // 11. Connectivity check endpoint used by testConnection()
+    match /test/{docId} {
+      allow get: if isSignedIn() && isValidId(docId) && docId == 'connection';
+      allow list, write: if false;
+    }
+  }
+}
