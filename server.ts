@@ -259,10 +259,162 @@ function extractBearerToken(req: Request): string | null {
   return match ? match[1].trim() : null;
 }
 
-function resolveRequestUser(req: AuthenticatedRequest): {
+const FIREBASE_TOKEN_CACHE_TTL_MS = 2 * 60 * 1000;
+const FIREBASE_TOKEN_CACHE_MAX = 200;
+const verifiedFirebaseTokenCache = new Map<
+  string,
+  { user: UserProfile; expiresAtMs: number }
+>();
+
+function looksLikeJwt(token: string): boolean {
+  return !token.startsWith('mfm1.') && token.split('.').length === 3 && token.length > 60;
+}
+
+function hashTokenCacheKey(token: string): string {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+function pruneFirebaseTokenCache(): void {
+  const now = Date.now();
+  for (const [k, entry] of verifiedFirebaseTokenCache.entries()) {
+    if (entry.expiresAtMs <= now) {
+      verifiedFirebaseTokenCache.delete(k);
+    }
+  }
+  while (verifiedFirebaseTokenCache.size > FIREBASE_TOKEN_CACHE_MAX) {
+    const oldest = verifiedFirebaseTokenCache.keys().next().value;
+    if (!oldest) break;
+    verifiedFirebaseTokenCache.delete(oldest);
+  }
+}
+
+async function verifyFirebaseIdTokenAndResolveUser(idToken: string): Promise<{
+  user: UserProfile | null;
+  status: number;
+  error?: string;
+}> {
+  const cacheKey = hashTokenCacheKey(idToken);
+  const cached = verifiedFirebaseTokenCache.get(cacheKey);
+  if (cached && cached.expiresAtMs > Date.now()) {
+    return { user: cached.user, status: 200 };
+  }
+
+  const apiKey = firebaseAppletConfig.apiKey;
+  const projectId = firebaseAppletConfig.projectId;
+  const databaseId = firebaseAppletConfig.firestoreDatabaseId || '(default)';
+  if (!apiKey || !projectId) {
+    return { user: null, status: 503, error: 'ফায়ারবেস কনফিগারেশন অনুপস্থিত।' };
+  }
+
+  try {
+    const verifyRes = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+      }
+    );
+
+    if (!verifyRes.ok) {
+      return { user: null, status: 401, error: 'গুগল টোকেন যাচাই করা যায়নি। পুনরায় লগইন করুন।' };
+    }
+
+    const verifyJson = (await verifyRes.json()) as {
+      users?: Array<{
+        localId?: string;
+        email?: string;
+        emailVerified?: boolean;
+        displayName?: string;
+      }>;
+    };
+    const fbUser = verifyJson.users?.[0];
+    const email = fbUser?.email?.trim().toLowerCase() ?? '';
+    const uid = fbUser?.localId?.trim() ?? '';
+
+    if (!fbUser || !email || !uid || !fbUser.emailVerified) {
+      return { user: null, status: 401, error: 'ভেরিফায়েড গুগল ইমেইল পাওয়া যায়নি।' };
+    }
+
+    let resolvedRole: UserRole | null = null;
+    if (email === 'mollabrothers157@gmail.com') {
+      resolvedRole = 'admin';
+    } else {
+      const fsBase = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        projectId
+      )}/databases/${encodeURIComponent(databaseId)}/documents`;
+
+      const adminDocRes = await fetch(`${fsBase}/admins/${encodeURIComponent(uid)}`, {
+        headers: { Authorization: `Bearer ${idToken}` },
+      }).catch(() => null);
+
+      if (adminDocRes?.ok) {
+        resolvedRole = 'admin';
+      } else {
+        const staffDocRes = await fetch(`${fsBase}/staff_members/${encodeURIComponent(uid)}`, {
+          headers: { Authorization: `Bearer ${idToken}` },
+        }).catch(() => null);
+
+        if (staffDocRes?.ok) {
+          const staffDoc = (await staffDocRes.json()) as {
+            fields?: {
+              isActive?: { booleanValue?: boolean };
+              role?: { stringValue?: string };
+            };
+          };
+          if (staffDoc.fields?.isActive?.booleanValue) {
+            const r = staffDoc.fields.role?.stringValue;
+            if (r === 'admin' || r === 'accountant' || r === 'viewer') {
+              resolvedRole = r;
+            }
+          }
+        }
+      }
+
+      if (!resolvedRole) {
+        const existingLocal = authBackendStore
+          .listUsers()
+          .find((u) => u.email && u.email.toLowerCase() === email && u.isActive);
+        if (existingLocal) {
+          resolvedRole = existingLocal.role;
+        }
+      }
+    }
+
+    if (!resolvedRole) {
+      return {
+        user: null,
+        status: 403,
+        error:
+          'এই গুগল ইমেইলটি এখনো মাদ্রাসার জন্য অনুমোদিত নয়। অনুগ্রহ করে অ্যাডমিনের মাধ্যমে ইমেইল আমন্ত্রণ যোগ করুন।',
+      };
+    }
+
+    const user = authBackendStore.ensureGoogleUserRecord({
+      email,
+      displayName: fbUser.displayName ?? 'মাদ্রাসা ব্যবহারকারী',
+      role: resolvedRole,
+    });
+
+    pruneFirebaseTokenCache();
+    verifiedFirebaseTokenCache.set(cacheKey, {
+      user,
+      expiresAtMs: Date.now() + FIREBASE_TOKEN_CACHE_TTL_MS,
+    });
+    return { user, status: 200 };
+  } catch (err) {
+    return {
+      user: null,
+      status: 500,
+      error: err instanceof Error ? err.message : 'গুগল সেশন যাচাই করতে সমস্যা হয়েছে।',
+    };
+  }
+}
+
+async function resolveRequestUserAsync(req: AuthenticatedRequest): Promise<{
   user: UserProfile | null;
   hasBearer: boolean;
-} {
+}> {
   const token = extractBearerToken(req);
   if (!token) {
     return { user: null, hasBearer: false };
@@ -271,8 +423,18 @@ function resolveRequestUser(req: AuthenticatedRequest): {
   const verified = authBackendStore.verifySessionToken(token);
   if (verified) {
     req.authUser = verified;
+    return { user: verified, hasBearer: true };
   }
-  return { user: verified, hasBearer: true };
+
+  if (looksLikeJwt(token)) {
+    const fbResult = await verifyFirebaseIdTokenAndResolveUser(token);
+    if (fbResult.user) {
+      req.authUser = fbResult.user;
+      return { user: fbResult.user, hasBearer: true };
+    }
+  }
+
+  return { user: null, hasBearer: true };
 }
 
 function requireVerifiedSession(req: AuthenticatedRequest, res: Response, next: NextFunction) {
@@ -281,13 +443,18 @@ function requireVerifiedSession(req: AuthenticatedRequest, res: Response, next: 
     res.status(401).json({ error: 'অনুমোদিত সেশন পাওয়া যায়নি। পুনরায় লগইন করুন।' });
     return;
   }
-  const verified = authBackendStore.verifySessionToken(token);
-  if (!verified) {
-    res.status(401).json({ error: 'আপনার সেশন মেয়াদোত্তীর্ণ বা বাতিল হয়েছে। পুনরায় লগইন করুন।' });
-    return;
-  }
-  req.authUser = verified;
-  next();
+  void resolveRequestUserAsync(req)
+    .then(({ user }) => {
+      if (!user) {
+        res.status(401).json({ error: 'আপনার সেশন মেয়াদোত্তীর্ণ বা বাতিল হয়েছে। পুনরায় লগইন করুন।' });
+        return;
+      }
+      req.authUser = user;
+      next();
+    })
+    .catch(() => {
+      res.status(401).json({ error: 'সেশন যাচাই করা যায়নি। পুনরায় লগইন করুন।' });
+    });
 }
 
 function requireVerifiedAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction) {
@@ -301,45 +468,60 @@ function requireVerifiedAdmin(req: AuthenticatedRequest, res: Response, next: Ne
 }
 
 function requireActiveRole(req: AuthenticatedRequest, res: Response, next: NextFunction) {
-  const { user } = resolveRequestUser(req);
-  if (!user) {
-    res.status(401).json({ error: 'অনুমোদিত সেশন পাওয়া যায়নি। পুনরায় লগইন করুন।' });
-    return;
-  }
-  req.authUser = user;
-  next();
+  void resolveRequestUserAsync(req)
+    .then(({ user }) => {
+      if (!user) {
+        res.status(401).json({ error: 'অনুমোদিত সেশন পাওয়া যায়নি। পুনরায় লগইন করুন।' });
+        return;
+      }
+      req.authUser = user;
+      next();
+    })
+    .catch(() => {
+      res.status(401).json({ error: 'অনুমোদিত সেশন পাওয়া যায়নি। পুনরায় লগইন করুন।' });
+    });
 }
 
 function requireAdminRole(req: AuthenticatedRequest, res: Response, next: NextFunction) {
-  const { user } = resolveRequestUser(req);
-  if (!user) {
-    res.status(401).json({ error: 'অনুমোদিত সেশন পাওয়া যায়নি। পুনরায় লগইন করুন।' });
-    return;
-  }
-  if (user.role !== 'admin') {
-    res.status(403).json({
-      error: 'অনুমতি নেই: শুধুমাত্র অ্যাডমিন শ্রেণি বা শিক্ষার্থীর ফি কনফিগারেশন পরিবর্তন করতে পারবেন।',
+  void resolveRequestUserAsync(req)
+    .then(({ user }) => {
+      if (!user) {
+        res.status(401).json({ error: 'অনুমোদিত সেশন পাওয়া যায়নি। পুনরায় লগইন করুন।' });
+        return;
+      }
+      if (user.role !== 'admin') {
+        res.status(403).json({
+          error: 'অনুমতি নেই: শুধুমাত্র অ্যাডমিন শ্রেণি বা শিক্ষার্থীর ফি কনফিগারেশন পরিবর্তন করতে পারবেন।',
+        });
+        return;
+      }
+      req.authUser = user;
+      next();
+    })
+    .catch(() => {
+      res.status(401).json({ error: 'অনুমোদিত সেশন পাওয়া যায়নি। পুনরায় লগইন করুন।' });
     });
-    return;
-  }
-  req.authUser = user;
-  next();
 }
 
 function requireCollectorRole(req: AuthenticatedRequest, res: Response, next: NextFunction) {
-  const { user } = resolveRequestUser(req);
-  if (!user) {
-    res.status(401).json({ error: 'অনুমোদিত সেশন পাওয়া যায়নি। পুনরায় লগইন করুন।' });
-    return;
-  }
-  if (user.role !== 'admin' && user.role !== 'accountant') {
-    res.status(403).json({
-      error: 'অনুমতি নেই: শুধুমাত্র অ্যাডমিন বা হিসাবরক্ষক শিক্ষার্থীদের ফি আদায় করতে পারবেন।',
+  void resolveRequestUserAsync(req)
+    .then(({ user }) => {
+      if (!user) {
+        res.status(401).json({ error: 'অনুমোদিত সেশন পাওয়া যায়নি। পুনরায় লগইন করুন।' });
+        return;
+      }
+      if (user.role !== 'admin' && user.role !== 'accountant') {
+        res.status(403).json({
+          error: 'অনুমতি নেই: শুধুমাত্র অ্যাডমিন বা হিসাবরক্ষক শিক্ষার্থীদের ফি আদায় করতে পারবেন।',
+        });
+        return;
+      }
+      req.authUser = user;
+      next();
+    })
+    .catch(() => {
+      res.status(401).json({ error: 'অনুমোদিত সেশন পাওয়া যায়নি। পুনরায় লগইন করুন।' });
     });
-    return;
-  }
-  req.authUser = user;
-  next();
 }
 
 function getLegacyActorName(req: Request): string {
@@ -397,114 +579,25 @@ export function createExpressApp() {
       return;
     }
 
-    const apiKey = firebaseAppletConfig.apiKey;
-    const projectId = firebaseAppletConfig.projectId;
-    const databaseId = firebaseAppletConfig.firestoreDatabaseId || '(default)';
-    if (!apiKey || !projectId) {
-      res.status(503).json({ error: 'ফায়ারবেস কনফিগারেশন অনুপস্থিত।' });
+    const verified = await verifyFirebaseIdTokenAndResolveUser(parsed.data.idToken);
+    if (!verified.user) {
+      res.status(verified.status).json({
+        error: verified.error ?? 'গুগল সেশন যাচাই করতে সমস্যা হয়েছে।',
+      });
       return;
     }
 
-    try {
-      const verifyRes = await fetch(
-        `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ idToken: parsed.data.idToken }),
-        }
-      );
-
-      if (!verifyRes.ok) {
-        res.status(401).json({ error: 'গুগল টোকেন যাচাই করা যায়নি। পুনরায় লগইন করুন।' });
-        return;
-      }
-
-      const verifyJson = (await verifyRes.json()) as {
-        users?: Array<{
-          localId?: string;
-          email?: string;
-          emailVerified?: boolean;
-          displayName?: string;
-        }>;
-      };
-      const fbUser = verifyJson.users?.[0];
-      const email = fbUser?.email?.trim().toLowerCase() ?? '';
-      const uid = fbUser?.localId?.trim() ?? '';
-
-      if (!fbUser || !email || !uid || !fbUser.emailVerified) {
-        res.status(401).json({ error: 'ভেরিফায়েড গুগল ইমেইল পাওয়া যায়নি।' });
-        return;
-      }
-
-      let resolvedRole: UserRole | null = null;
-      if (email === 'mollabrothers157@gmail.com') {
-        resolvedRole = 'admin';
-      } else {
-        const fsBase = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
-          projectId
-        )}/databases/${encodeURIComponent(databaseId)}/documents`;
-
-        const adminDocRes = await fetch(`${fsBase}/admins/${encodeURIComponent(uid)}`, {
-          headers: { Authorization: `Bearer ${parsed.data.idToken}` },
-        }).catch(() => null);
-
-        if (adminDocRes?.ok) {
-          resolvedRole = 'admin';
-        } else {
-          const staffDocRes = await fetch(`${fsBase}/staff_members/${encodeURIComponent(uid)}`, {
-            headers: { Authorization: `Bearer ${parsed.data.idToken}` },
-          }).catch(() => null);
-
-          if (staffDocRes?.ok) {
-            const staffDoc = (await staffDocRes.json()) as {
-              fields?: {
-                isActive?: { booleanValue?: boolean };
-                role?: { stringValue?: string };
-              };
-            };
-            if (staffDoc.fields?.isActive?.booleanValue) {
-              const r = staffDoc.fields.role?.stringValue;
-              if (r === 'admin' || r === 'accountant' || r === 'viewer') {
-                resolvedRole = r;
-              }
-            }
-          }
-        }
-
-        if (!resolvedRole) {
-          const existingLocal = authBackendStore
-            .listUsers()
-            .find((u) => u.email && u.email.toLowerCase() === email && u.isActive);
-          if (existingLocal) {
-            resolvedRole = existingLocal.role;
-          }
-        }
-      }
-
-      if (!resolvedRole) {
-        res.status(403).json({
-          error:
-            'এই গুগল ইমেইলটি এখনো মাদ্রাসার জন্য অনুমোদিত নয়। অনুগ্রহ করে অ্যাডমিনের মাধ্যমে ইমেইল আমন্ত্রণ যোগ করুন।',
-        });
-        return;
-      }
-
-      const result = authBackendStore.loginWithVerifiedGoogleEmail({
-        email,
-        displayName: fbUser.displayName ?? 'মাদ্রাসা ব্যবহারকারী',
-        role: resolvedRole,
-      });
-      res.json(result);
-    } catch (err) {
-      res.status(500).json({
-        error: err instanceof Error ? err.message : 'গুগল সেশন যাচাই করতে সমস্যা হয়েছে।',
-      });
-    }
+    res.json({
+      accessToken: parsed.data.idToken,
+      user: verified.user,
+    });
   });
 
   app.post('/api/auth/logout', (req, res) => {
     const token = extractBearerToken(req);
+    if (token) {
+      verifiedFirebaseTokenCache.delete(hashTokenCacheKey(token));
+    }
     authBackendStore.logout(token);
     res.json({ ok: true });
   });

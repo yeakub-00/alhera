@@ -4,12 +4,15 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
-import { signInWithGooglePopup, signOutFirebase } from '../lib/firebase';
+import { onIdTokenChanged } from 'firebase/auth';
+import { auth, signInWithGooglePopup, signOutFirebase } from '../lib/firebase';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import {
+  fetchCurrentUserOnServer,
   loginWithGoogleTokenOnServer,
   loginWithServer,
   logoutFromServer,
@@ -18,7 +21,7 @@ import {
 import { ensureCloudStaffAuthorization } from '../services/firestoreSyncService';
 import { queryClient } from '../services/queryClient';
 import type { UpdateOwnCredentialsPayload, UserProfile, UserRole } from '../types';
-import { clearAccessToken, setAccessToken } from './tokenMemory';
+import { clearAccessToken, getAccessToken, setAccessToken } from './tokenMemory';
 
 interface ProfileRow {
   id: string;
@@ -66,9 +69,12 @@ function mapAuthErrorToBengali(message: string): string {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(isSupabaseConfigured);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRecoveryMode, setIsRecoveryMode] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const authModeRef = useRef<'google' | 'password' | null>(null);
+  const manualSignInActiveRef = useRef<boolean>(false);
+  const bootstrapCompletedRef = useRef<boolean>(false);
 
   const loadUserProfile = useCallback(async (userId: string) => {
     if (!supabase) return;
@@ -107,8 +113,89 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const client = supabase;
     if (!client) {
-      setIsLoading(false);
-      return;
+      let mounted = true;
+
+      const unsubscribe = onIdTokenChanged(auth, async (fbUser) => {
+        if (!mounted) return;
+
+        // If user is actively completing a manual Google popup login, let signInWithGoogle handle state.
+        if (manualSignInActiveRef.current) {
+          return;
+        }
+
+        // Subsequent Firebase token refreshes while already signed in with Google
+        if (bootstrapCompletedRef.current) {
+          if (fbUser && authModeRef.current === 'google') {
+            try {
+              const refreshedToken = await fbUser.getIdToken();
+              if (mounted) {
+                setAccessToken(refreshedToken);
+              }
+            } catch {
+              // Keep existing token; next refresh or user action will retry
+            }
+          }
+          return;
+        }
+
+        bootstrapCompletedRef.current = true;
+
+        try {
+          if (fbUser) {
+            const cloudAuth = await ensureCloudStaffAuthorization(fbUser);
+            if (!mounted) return;
+            if (!cloudAuth.authorized) {
+              await signOutFirebase().catch(() => undefined);
+              clearAccessToken();
+              authModeRef.current = null;
+              setProfile(null);
+              if (cloudAuth.reasonBn) {
+                setAuthError(cloudAuth.reasonBn);
+              }
+              return;
+            }
+
+            const idToken = await fbUser.getIdToken();
+            if (!mounted) return;
+            setAccessToken(idToken);
+            const result = await loginWithGoogleTokenOnServer(idToken);
+            if (!mounted) return;
+            authModeRef.current = 'google';
+            setAuthError(null);
+            setProfile(result.user);
+            return;
+          }
+
+          // No persistent Firebase user — check stored mobile/email password session token
+          const storedToken = getAccessToken();
+          if (storedToken) {
+            const { user, status } = await fetchCurrentUserOnServer(storedToken);
+            if (!mounted) return;
+            if (user) {
+              authModeRef.current = storedToken.split('.').length === 3 && !storedToken.startsWith('mfm1.')
+                ? 'google'
+                : 'password';
+              setAuthError(null);
+              setProfile(user);
+              return;
+            }
+            if (status === 401 || status === 403) {
+              clearAccessToken();
+            }
+          }
+        } catch {
+          // Network or cold-start error: do not destructively clear Firebase persistence
+        } finally {
+          if (mounted) {
+            setIsLoading(false);
+          }
+        }
+      });
+
+      return () => {
+        mounted = false;
+        unsubscribe();
+      };
     }
 
     let mounted = true;
@@ -168,6 +255,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!supabase) {
         try {
           const result = await loginWithServer(identifier.trim(), password);
+          authModeRef.current = 'password';
           setAccessToken(result.accessToken);
           setIsRecoveryMode(false);
           setProfile(result.user);
@@ -202,6 +290,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signInWithGoogle = useCallback(async () => {
     setAuthError(null);
+    manualSignInActiveRef.current = true;
     try {
       const fbUser = await signInWithGooglePopup();
       const cloudAuth = await ensureCloudStaffAuthorization(fbUser);
@@ -216,7 +305,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       const idToken = await fbUser.getIdToken(true);
       const result = await loginWithGoogleTokenOnServer(idToken);
-      setAccessToken(result.accessToken);
+      // Store the real Google-signed Firebase ID token so every serverless instance can verify it
+      authModeRef.current = 'google';
+      bootstrapCompletedRef.current = true;
+      setAccessToken(idToken);
       setIsRecoveryMode(false);
       setProfile(result.user);
     } catch (err) {
@@ -229,6 +321,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       setAuthError(msg);
       throw new Error(msg);
+    } finally {
+      manualSignInActiveRef.current = false;
     }
   }, []);
 
@@ -311,6 +405,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await logoutFromServer();
     }
     await signOutFirebase().catch(() => undefined);
+    authModeRef.current = null;
     clearAccessToken();
     setProfile(null);
     queryClient.clear();

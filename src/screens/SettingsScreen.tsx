@@ -181,8 +181,9 @@ export function SettingsScreen() {
   });
 
   const usersQuery = useQuery({
-    queryKey: ['admin-user-profiles'],
-    enabled: canManageUsers,
+    queryKey: ['admin-user-profiles', profile?.id],
+    enabled: canManageUsers && Boolean(profile),
+    retry: 1,
     queryFn: async (): Promise<UserProfile[]> => {
       if (!supabase) {
         return listAccessUsersOnServer();
@@ -771,7 +772,7 @@ export function SettingsScreen() {
             subtitle={
               isSupabaseConfigured
                 ? 'অনুমোদিত ব্যবহারকারীদের তালিকা ও এক্সেস নিয়ন্ত্রণ'
-                : 'শুধুমাত্র মোবাইল নম্বর ও পাসওয়ার্ড দিয়ে যেকোনো সহকর্মী বা হিসাবরক্ষককে এক্সেস দিন'
+                : 'স্থায়ী অ্যাক্সেসের জন্য উপরের "জিমেইল আমন্ত্রণ যোগ করুন" ব্যবহার করুন; অথবা মোবাইল ও পাসওয়ার্ড সেট করুন'
             }
             action={
               !isSupabaseConfigured ? (
@@ -812,6 +813,11 @@ export function SettingsScreen() {
           ) : usersQuery.isError ? (
             <ErrorState
               title="ব্যবহারকারী তালিকা পাওয়া যায়নি"
+              description={
+                usersQuery.error instanceof Error
+                  ? usersQuery.error.message
+                  : 'সার্ভার বা ইন্টারনেট সংযোগে সাময়িক ত্রুটি দেখা দিয়েছে। অনুগ্রহ করে পুনরায় চেষ্টা করুন।'
+              }
               onRetry={() => void usersQuery.refetch()}
             />
           ) : (

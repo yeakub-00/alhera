@@ -67,12 +67,86 @@ interface SessionRecord {
   expiresAtMs: number;
 }
 
-const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const BENGALI_DIGITS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'] as const;
 const DATA_DIR = process.env.VERCEL
   ? path.join('/tmp', 'mfm-data')
   : path.resolve(process.cwd(), 'server', '.data');
 const AUTH_STORE_FILE = path.join(DATA_DIR, 'auth-store.json');
+const EPHEMERAL_FALLBACK_SECRET = crypto.randomBytes(32).toString('hex');
+
+interface SignedSessionPayload {
+  uid: string;
+  fullNameBn: string;
+  phone: string | null;
+  email: string | null;
+  role: UserRole;
+  tv: number;
+  exp: number;
+}
+
+function getSessionSigningSecret(): string {
+  const explicit = process.env.SESSION_SECRET?.trim();
+  if (explicit && explicit.length >= 16) return explicit;
+  const adminPw = process.env.ADMIN_PASSWORD?.trim();
+  if (adminPw && adminPw.length >= 6) {
+    return crypto.createHash('sha256').update(`mfm-session:${adminPw}`).digest('hex');
+  }
+  return EPHEMERAL_FALLBACK_SECRET;
+}
+
+function signSessionPayload(payload: SignedSessionPayload): string {
+  const encodedPayload = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getSessionSigningSecret())
+    .update(encodedPayload)
+    .digest('base64url');
+  return `mfm1.${encodedPayload}.${sig}`;
+}
+
+function parseAndVerifySignedToken(token: string): SignedSessionPayload | null {
+  if (!token.startsWith('mfm1.')) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [, encodedPayload, providedSig] = parts;
+  if (!encodedPayload || !providedSig) return null;
+
+  try {
+    const expectedSig = crypto
+      .createHmac('sha256', getSessionSigningSecret())
+      .update(encodedPayload)
+      .digest('base64url');
+    const providedBuf = Buffer.from(providedSig, 'utf8');
+    const expectedBuf = Buffer.from(expectedSig, 'utf8');
+    if (providedBuf.length !== expectedBuf.length) return null;
+    if (!crypto.timingSafeEqual(providedBuf, expectedBuf)) return null;
+
+    const payload = JSON.parse(
+      Buffer.from(encodedPayload, 'base64url').toString('utf8')
+    ) as Partial<SignedSessionPayload>;
+
+    if (
+      !payload.uid ||
+      typeof payload.exp !== 'number' ||
+      Date.now() > payload.exp ||
+      (payload.role !== 'admin' && payload.role !== 'accountant' && payload.role !== 'viewer')
+    ) {
+      return null;
+    }
+
+    return {
+      uid: payload.uid,
+      fullNameBn: typeof payload.fullNameBn === 'string' ? payload.fullNameBn : 'ব্যবহারকারী',
+      phone: typeof payload.phone === 'string' ? payload.phone : null,
+      email: typeof payload.email === 'string' ? payload.email : null,
+      role: payload.role,
+      tv: typeof payload.tv === 'number' ? payload.tv : 1,
+      exp: payload.exp,
+    };
+  } catch {
+    return null;
+  }
+}
 
 export function normalizeBengaliDigits(input: string): string {
   let out = input;
@@ -138,6 +212,7 @@ function toSafeUserProfile(user: StoredAuthUser): UserProfile {
 class AuthBackendStore {
   private users: StoredAuthUser[] = [];
   private sessions = new Map<string, SessionRecord>();
+  private revokedTokens = new Set<string>();
 
   constructor() {
     this.loadOrSeedUsers();
@@ -204,7 +279,15 @@ class AuthBackendStore {
   }
 
   private issueSession(user: StoredAuthUser): string {
-    const token = crypto.randomBytes(32).toString('hex');
+    const token = signSessionPayload({
+      uid: user.id,
+      fullNameBn: user.fullNameBn,
+      phone: user.phone || null,
+      email: user.email,
+      role: user.role,
+      tv: user.tokenVersion,
+      exp: Date.now() + SESSION_TTL_MS,
+    });
     this.sessions.set(token, {
       token,
       userId: user.id,
@@ -218,6 +301,7 @@ class AuthBackendStore {
     for (const [token, session] of this.sessions.entries()) {
       if (session.userId === userId) {
         this.sessions.delete(token);
+        this.revokedTokens.add(token);
       }
     }
   }
@@ -319,8 +403,89 @@ class AuthBackendStore {
     };
   }
 
+  ensureGoogleUserRecord(params: {
+    email: string;
+    displayName: string;
+    role: UserRole;
+  }): UserProfile {
+    const normalizedEmail = normalizeEmailAddress(params.email);
+    if (!normalizedEmail) {
+      throw new Error('অবৈধ গুগল ইমেইল ঠিকানা।');
+    }
+
+    let user = this.users.find(
+      (u) => u.email && u.email.toLowerCase() === normalizedEmail
+    );
+
+    if (!user) {
+      const nowIso = new Date().toISOString();
+      const { salt, hash } = hashPassword(crypto.randomBytes(24).toString('hex'));
+      const stableSuffix = crypto
+        .createHash('sha256')
+        .update(normalizedEmail)
+        .digest('hex')
+        .slice(0, 8);
+      const uniqueNum = String(parseInt(stableSuffix, 16) % 100000000).padStart(8, '0');
+      user = {
+        id: `usr-g-${stableSuffix}`,
+        fullNameBn: params.displayName.trim() || 'মাদ্রাসা ব্যবহারকারী',
+        phone: `019${uniqueNum}`,
+        email: normalizedEmail,
+        role: params.role,
+        isActive: true,
+        passwordSalt: salt,
+        passwordHash: hash,
+        tokenVersion: 1,
+        isDefaultDemoAccount: false,
+        createdAtIso: nowIso,
+        updatedAtIso: nowIso,
+      };
+      this.users.push(user);
+      this.persistUsers();
+    } else if (user.role !== params.role && normalizedEmail === 'mollabrothers157@gmail.com') {
+      user.role = 'admin';
+      user.isActive = true;
+      user.updatedAtIso = new Date().toISOString();
+      this.persistUsers();
+    }
+
+    if (!user.isActive) {
+      throw new Error(
+        'আপনার এক্সেস সাময়িকভাবে নিষ্ক্রিয় করা হয়েছে। অনুগ্রহ করে অ্যাডমিনের সাথে যোগাযোগ করুন।'
+      );
+    }
+
+    return toSafeUserProfile(user);
+  }
+
   verifySessionToken(token: string | null | undefined): UserProfile | null {
-    if (!token) return null;
+    if (!token || this.revokedTokens.has(token)) return null;
+
+    if (token.startsWith('mfm1.')) {
+      const payload = parseAndVerifySignedToken(token);
+      if (!payload) return null;
+
+      const user = this.users.find((u) => u.id === payload.uid);
+      if (user) {
+        if (!user.isActive || user.tokenVersion !== payload.tv) {
+          this.revokedTokens.add(token);
+          this.sessions.delete(token);
+          return null;
+        }
+        return toSafeUserProfile(user);
+      }
+
+      // Cold-started serverless instance without /tmp state: trust verified HMAC payload
+      return {
+        id: payload.uid,
+        email: payload.email,
+        fullNameBn: payload.fullNameBn,
+        phone: payload.phone,
+        role: payload.role,
+        isActive: true,
+      };
+    }
+
     const session = this.sessions.get(token);
     if (!session) return null;
 
@@ -341,6 +506,11 @@ class AuthBackendStore {
   logout(token: string | null | undefined): void {
     if (!token) return;
     this.sessions.delete(token);
+    this.revokedTokens.add(token);
+    if (this.revokedTokens.size > 2000) {
+      const oldest = this.revokedTokens.values().next().value;
+      if (oldest) this.revokedTokens.delete(oldest);
+    }
   }
 
   updateOwnCredentials(

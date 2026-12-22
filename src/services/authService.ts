@@ -55,6 +55,24 @@ export async function loginWithGoogleTokenOnServer(
   );
 }
 
+export async function fetchCurrentUserOnServer(
+  tokenOverride?: string
+): Promise<{ user: UserProfile | null; status: number }> {
+  const headers = authHeaders(false);
+  if (tokenOverride) {
+    headers.Authorization = `Bearer ${tokenOverride}`;
+  }
+  const res = await fetch('/api/auth/me', {
+    method: 'GET',
+    headers,
+  });
+  if (!res.ok) {
+    return { user: null, status: res.status };
+  }
+  const data = (await res.json().catch(() => ({}))) as { user?: UserProfile };
+  return { user: data.user ?? null, status: res.status };
+}
+
 export async function logoutFromServer(): Promise<void> {
   await fetch('/api/auth/logout', {
     method: 'POST',
