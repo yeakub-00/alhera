@@ -582,6 +582,10 @@ function getActorName(req: AuthenticatedRequest): string {
 
 export function createExpressApp() {
   const app = express();
+  app.use((_req, res, next) => {
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    next();
+  });
   app.use(express.json({ limit: '5mb' }));
 
   // --- Authentication, Self-Credentials & Simple Access Management API ---

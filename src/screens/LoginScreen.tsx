@@ -17,6 +17,7 @@ export function LoginScreen({ onOpenForgotPassword }: LoginScreenProps) {
   const [showPassword, setShowPassword] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isGoogleSubmitting, setIsGoogleSubmitting] = useState(false);
+  const [isGoogleRedirecting, setIsGoogleRedirecting] = useState(false);
 
   const {
     register,
@@ -46,14 +47,23 @@ export function LoginScreen({ onOpenForgotPassword }: LoginScreenProps) {
     setSubmitError(null);
     clearAuthError();
     setIsGoogleSubmitting(true);
+    setIsGoogleRedirecting(false);
+    let navigatingAway = false;
     try {
-      await signInWithGoogle();
+      const result = await signInWithGoogle();
+      if (result === 'redirecting') {
+        navigatingAway = true;
+        setIsGoogleRedirecting(true);
+      }
     } catch (err) {
       setSubmitError(
         err instanceof Error ? err.message : 'গুগল অ্যাকাউন্ট দিয়ে লগইন সম্পন্ন করা যায়নি।'
       );
     } finally {
-      setIsGoogleSubmitting(false);
+      if (!navigatingAway) {
+        setIsGoogleSubmitting(false);
+        setIsGoogleRedirecting(false);
+      }
     }
   };
 
@@ -177,7 +187,9 @@ export function LoginScreen({ onOpenForgotPassword }: LoginScreenProps) {
                     d="M12 4.75c1.8 0 3.41.62 4.68 1.84l3.51-3.51C18.07 1.19 15.3 0 12 0 7.21 0 3.04 2.82 1.03 6.98l4 3.14c.98-2.94 3.73-5.37 6.97-5.37Z"
                   />
                 </svg>
-                <span>Google দিয়ে লগইন</span>
+                <span>
+                  {isGoogleRedirecting ? 'গুগল লগইনে যাওয়া হচ্ছে...' : 'Google দিয়ে লগইন'}
+                </span>
               </span>
             </AppButton>
           </form>

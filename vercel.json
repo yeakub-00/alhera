@@ -6,6 +6,17 @@
       "includeFiles": "{firebase-applet-config.json,server/**,src/types/**,src/constants/**,src/utils/**}"
     }
   },
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "Cross-Origin-Opener-Policy",
+          "value": "same-origin-allow-popups"
+        }
+      ]
+    }
+  ],
   "rewrites": [
     {
       "source": "/api/(.*)",

@@ -8,8 +8,14 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { onIdTokenChanged } from 'firebase/auth';
-import { auth, signInWithGooglePopup, signOutFirebase } from '../lib/firebase';
+import { onIdTokenChanged, type User as FirebaseUser } from 'firebase/auth';
+import {
+  auth,
+  consumeGoogleRedirectResult,
+  getFirebaseAuthErrorCode,
+  signInWithGooglePopupOrRedirect,
+  signOutFirebase,
+} from '../lib/firebase';
 import { supabase } from '../lib/supabase';
 import {
   fetchCurrentUserOnServer,
@@ -32,6 +38,8 @@ interface ProfileRow {
   is_active: boolean;
 }
 
+export type GoogleSignInResult = 'signed_in' | 'redirecting' | 'cancelled';
+
 export interface AuthContextValue {
   readonly profile: UserProfile | null;
   readonly isLoading: boolean;
@@ -39,7 +47,7 @@ export interface AuthContextValue {
   readonly isPreviewAuthMode: boolean;
   readonly authError: string | null;
   signInWithPassword(identifier: string, password: string): Promise<void>;
-  signInWithGoogle(): Promise<void>;
+  signInWithGoogle(): Promise<GoogleSignInResult>;
   updateOwnCredentials(payload: UpdateOwnCredentialsPayload): Promise<UserProfile>;
   requestPasswordReset(email: string): Promise<void>;
   updatePassword(newPassword: string): Promise<void>;
@@ -65,6 +73,40 @@ function mapAuthErrorToBengali(message: string): string {
     return 'ইন্টারনেট সংযোগে সমস্যা হয়েছে। সংযোগ পরীক্ষা করে পুনরায় চেষ্টা করুন।';
   }
   return message || 'প্রবেশ প্রক্রিয়ায় ত্রুটি হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।';
+}
+
+const MAIN_APP_ORIGIN_URL = 'https://alhera-ashen.vercel.app/';
+
+function isPopupSoftCancel(error: unknown): boolean {
+  const code = getFirebaseAuthErrorCode(error);
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return true;
+  }
+  const message = error instanceof Error ? error.message.toLowerCase() : '';
+  return (
+    message.includes('popup-closed-by-user') ||
+    message.includes('cancelled-popup-request')
+  );
+}
+
+function mapFirebaseGoogleErrorToBengali(error: unknown): string {
+  const code = getFirebaseAuthErrorCode(error);
+  const raw = error instanceof Error ? error.message : '';
+  const lower = raw.toLowerCase();
+
+  if (code === 'auth/unauthorized-domain' || lower.includes('unauthorized-domain')) {
+    return `এই ডোমেইন থেকে গুগল লগইন অনুমোদিত নয়। অনুগ্রহ করে মূল ঠিকানা (${MAIN_APP_ORIGIN_URL}) থেকে অ্যাপটি খুলুন।`;
+  }
+  if (code === 'auth/network-request-failed' || lower.includes('network-request-failed')) {
+    return 'ইন্টারনেট সংযোগে সমস্যা হয়েছে। সংযোগ পরীক্ষা করে পুনরায় চেষ্টা করুন।';
+  }
+  if (code === 'auth/web-storage-unsupported' || lower.includes('web-storage-unsupported')) {
+    return 'আপনার ব্রাউজারে কুকিজ বা স্টোরেজ বন্ধ করা আছে। অনুগ্রহ করে Chrome বা Safari ব্যবহার করুন।';
+  }
+  if (code === 'auth/popup-blocked' || lower.includes('popup-blocked')) {
+    return 'ব্রাউজার পপআপ ব্লক করেছে। পপআপ অনুমতি দিয়ে অথবা মূল ঠিকানা থেকে আবার চেষ্টা করুন।';
+  }
+  return raw || 'গুগল অ্যাকাউন্ট দিয়ে প্রবেশ করা যায়নি।';
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -110,13 +152,119 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const completeGoogleAuthSession = useCallback(
+    async (
+      fbUser: FirebaseUser,
+      options?: { forceRefresh?: boolean; throwOnUnauthorized?: boolean }
+    ): Promise<boolean> => {
+      const cloudAuth = await ensureCloudStaffAuthorization(fbUser);
+      if (!cloudAuth.authorized) {
+        await signOutFirebase().catch(() => undefined);
+        clearAccessToken();
+        authModeRef.current = null;
+        setProfile(null);
+        const msg =
+          cloudAuth.reasonBn ?? 'এই গুগল অ্যাকাউন্টটি মাদ্রাসার জন্য অনুমোদিত নয়।';
+        setAuthError(msg);
+        if (options?.throwOnUnauthorized) {
+          throw new Error(msg);
+        }
+        return false;
+      }
+
+      const idToken = await fbUser.getIdToken(options?.forceRefresh ?? false);
+      const result = await loginWithGoogleTokenOnServer(idToken);
+      // Store the real Google-signed Firebase ID token so every serverless instance can verify it
+      authModeRef.current = 'google';
+      bootstrapCompletedRef.current = true;
+      setAccessToken(idToken);
+      setIsRecoveryMode(false);
+      setAuthError(null);
+      setProfile(result.user);
+      return true;
+    },
+    []
+  );
+
   useEffect(() => {
     const client = supabase;
     if (!client) {
       let mounted = true;
+      let redirectCheckDone = false;
+      let latestAuthEventUser: FirebaseUser | null | undefined = undefined;
+      let bootstrapInFlight = false;
+
+      const runInitialBootstrap = async (fbUser: FirebaseUser | null) => {
+        if (!mounted || bootstrapCompletedRef.current || bootstrapInFlight || manualSignInActiveRef.current) {
+          return;
+        }
+        bootstrapInFlight = true;
+        bootstrapCompletedRef.current = true;
+
+        try {
+          if (fbUser) {
+            await completeGoogleAuthSession(fbUser);
+            return;
+          }
+
+          // No persistent Firebase user — check stored mobile/email password session token
+          const storedToken = getAccessToken();
+          if (storedToken) {
+            const { user, status } = await fetchCurrentUserOnServer(storedToken);
+            if (!mounted) return;
+            if (user) {
+              authModeRef.current =
+                storedToken.split('.').length === 3 && !storedToken.startsWith('mfm1.')
+                  ? 'google'
+                  : 'password';
+              setAuthError(null);
+              setProfile(user);
+              return;
+            }
+            if (status === 401 || status === 403) {
+              clearAccessToken();
+            }
+          }
+        } catch {
+          // Network or cold-start error: do not destructively clear Firebase persistence
+        } finally {
+          bootstrapInFlight = false;
+          if (mounted) {
+            setIsLoading(false);
+          }
+        }
+      };
+
+      const checkRedirectAndBootstrap = async () => {
+        try {
+          const redirectedUser = await consumeGoogleRedirectResult();
+          if (!mounted) return;
+          redirectCheckDone = true;
+
+          if (redirectedUser) {
+            await runInitialBootstrap(redirectedUser);
+            return;
+          }
+        } catch (err) {
+          if (!mounted) return;
+          redirectCheckDone = true;
+          if (!isPopupSoftCancel(err)) {
+            setAuthError(mapFirebaseGoogleErrorToBengali(err));
+          }
+        }
+
+        if (!mounted) return;
+        if (latestAuthEventUser !== undefined) {
+          await runInitialBootstrap(latestAuthEventUser);
+        }
+      };
+
+      void checkRedirectAndBootstrap();
 
       const unsubscribe = onIdTokenChanged(auth, async (fbUser) => {
         if (!mounted) return;
+
+        latestAuthEventUser = fbUser;
 
         // If user is actively completing a manual Google popup login, let signInWithGoogle handle state.
         if (manualSignInActiveRef.current) {
@@ -138,58 +286,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return;
         }
 
-        bootstrapCompletedRef.current = true;
-
-        try {
-          if (fbUser) {
-            const cloudAuth = await ensureCloudStaffAuthorization(fbUser);
-            if (!mounted) return;
-            if (!cloudAuth.authorized) {
-              await signOutFirebase().catch(() => undefined);
-              clearAccessToken();
-              authModeRef.current = null;
-              setProfile(null);
-              if (cloudAuth.reasonBn) {
-                setAuthError(cloudAuth.reasonBn);
-              }
-              return;
-            }
-
-            const idToken = await fbUser.getIdToken();
-            if (!mounted) return;
-            setAccessToken(idToken);
-            const result = await loginWithGoogleTokenOnServer(idToken);
-            if (!mounted) return;
-            authModeRef.current = 'google';
-            setAuthError(null);
-            setProfile(result.user);
-            return;
-          }
-
-          // No persistent Firebase user — check stored mobile/email password session token
-          const storedToken = getAccessToken();
-          if (storedToken) {
-            const { user, status } = await fetchCurrentUserOnServer(storedToken);
-            if (!mounted) return;
-            if (user) {
-              authModeRef.current = storedToken.split('.').length === 3 && !storedToken.startsWith('mfm1.')
-                ? 'google'
-                : 'password';
-              setAuthError(null);
-              setProfile(user);
-              return;
-            }
-            if (status === 401 || status === 403) {
-              clearAccessToken();
-            }
-          }
-        } catch {
-          // Network or cold-start error: do not destructively clear Firebase persistence
-        } finally {
-          if (mounted) {
-            setIsLoading(false);
-          }
+        if (!redirectCheckDone) {
+          return;
         }
+
+        await runInitialBootstrap(fbUser);
       });
 
       return () => {
@@ -246,7 +347,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       mounted = false;
       listener.subscription.unsubscribe();
     };
-  }, [loadUserProfile]);
+  }, [completeGoogleAuthSession, loadUserProfile]);
 
   const signInWithPassword = useCallback(
     async (identifier: string, password: string) => {
@@ -288,43 +389,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [loadUserProfile]
   );
 
-  const signInWithGoogle = useCallback(async () => {
+  const signInWithGoogle = useCallback(async (): Promise<GoogleSignInResult> => {
     setAuthError(null);
     manualSignInActiveRef.current = true;
     try {
-      const fbUser = await signInWithGooglePopup();
-      const cloudAuth = await ensureCloudStaffAuthorization(fbUser);
-      if (!cloudAuth.authorized) {
-        await signOutFirebase().catch(() => undefined);
-        const msg =
-          cloudAuth.reasonBn ??
-          'এই গুগল অ্যাকাউন্টটি মাদ্রাসার জন্য অনুমোদিত নয়।';
-        setAuthError(msg);
-        throw new Error(msg);
+      const outcome = await signInWithGooglePopupOrRedirect();
+      if (outcome.status === 'redirecting') {
+        return 'redirecting';
       }
 
-      const idToken = await fbUser.getIdToken(true);
-      const result = await loginWithGoogleTokenOnServer(idToken);
-      // Store the real Google-signed Firebase ID token so every serverless instance can verify it
-      authModeRef.current = 'google';
-      bootstrapCompletedRef.current = true;
-      setAccessToken(idToken);
-      setIsRecoveryMode(false);
-      setProfile(result.user);
+      await completeGoogleAuthSession(outcome.user, {
+        forceRefresh: true,
+        throwOnUnauthorized: true,
+      });
+      return 'signed_in';
     } catch (err) {
-      const raw = err instanceof Error ? err.message : '';
-      let msg = raw || 'গুগল অ্যাকাউন্ট দিয়ে প্রবেশ করা যায়নি।';
-      if (raw.includes('popup-closed-by-user')) {
-        msg = 'গুগল সাইন-ইন পপআপ বন্ধ করা হয়েছে। পুনরায় চেষ্টা করুন।';
-      } else if (raw.includes('popup-blocked')) {
-        msg = 'ব্রাউজার পপআপ ব্লক করেছে। পপআপ অনুমতি দিয়ে আবার চেষ্টা করুন।';
+      if (isPopupSoftCancel(err)) {
+        // User manually closed the popup — keep it a calm cancel with no redirect or error.
+        setAuthError(null);
+        return 'cancelled';
       }
+      const msg = mapFirebaseGoogleErrorToBengali(err);
       setAuthError(msg);
       throw new Error(msg);
     } finally {
       manualSignInActiveRef.current = false;
     }
-  }, []);
+  }, [completeGoogleAuthSession]);
 
   const updateOwnCredentials = useCallback(
     async (payload: UpdateOwnCredentialsPayload): Promise<UserProfile> => {
