@@ -23,13 +23,19 @@ service cloud.firestore {
     function isSignedIn() {
       return request.auth != null;
     }
-
     function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn()
+        && 'email_verified' in request.auth.token
+        && request.auth.token.email_verified == true
+        && 'email' in request.auth.token
+        && request.auth.token.email is string;
     }
-
     function isBootstrappedAdmin() {
-      return isVerifiedUser() && request.auth.token.email == 'mollabrothers157@gmail.com';
+      return isVerifiedUser()
+        && request.auth.token.email.lower() in [
+          'mollabrothers157@gmail.com',
+          'yeakubshorkar505@gmail.com'
+        ];
     }
 
     function isAdmin() {
