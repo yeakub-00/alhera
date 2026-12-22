@@ -12,7 +12,7 @@ import type {
   StudentFeeScheduleRecord,
   WaiverType,
 } from '../src/types/fees.ts';
-import { readJsonStore, writeJsonStore } from './jsonPersistence.ts';
+import { readJsonStore, registerStoreReloader, writeJsonStore } from './jsonPersistence.ts';
 
 const FEE_STORE_FILE = 'fee-store.json';
 
@@ -56,10 +56,7 @@ const toPaisa = (taka: number): number => Math.max(0, Math.round(taka * 100));
  *  - Append-only class default fee & student fee rate history
  *  - Locked immutable past invoices (NEVER mutated when fee rates change)
  */
-class FeeBackendStore {
-  private students: BackendStudentRef[] = [];
-
-  private classDefaults: ClassFeeDefaultRecord[] = [
+const INITIAL_CLASS_DEFAULTS: ClassFeeDefaultRecord[] = [
     {
       id: 'cfd-001',
       classNameBn: 'প্লে',
@@ -170,6 +167,10 @@ class FeeBackendStore {
     },
   ];
 
+class FeeBackendStore {
+  private students: BackendStudentRef[] = [];
+  private classDefaults: ClassFeeDefaultRecord[] = [...INITIAL_CLASS_DEFAULTS];
+
   // Append-only student fee schedule history
   private schedules: StudentFeeScheduleRecord[] = [];
 
@@ -177,22 +178,27 @@ class FeeBackendStore {
   private lockedPastInvoices: Record<string, ImmutableInvoiceSnapshot[]> = {};
 
   constructor() {
+    this.reloadFromPersistence();
+    registerStoreReloader(FEE_STORE_FILE, () => this.reloadFromPersistence());
+  }
+
+  reloadFromPersistence(): void {
     const saved = readJsonStore<{
       students?: BackendStudentRef[];
       classDefaults?: ClassFeeDefaultRecord[];
       schedules?: StudentFeeScheduleRecord[];
       lockedPastInvoices?: Record<string, ImmutableInvoiceSnapshot[]>;
     }>(FEE_STORE_FILE);
-    if (saved) {
-      if (Array.isArray(saved.students) && saved.students.length > 0) this.students = saved.students;
-      if (Array.isArray(saved.classDefaults) && saved.classDefaults.length > 0) {
-        this.classDefaults = saved.classDefaults;
-      }
-      if (Array.isArray(saved.schedules)) this.schedules = saved.schedules;
-      if (saved.lockedPastInvoices && typeof saved.lockedPastInvoices === 'object') {
-        this.lockedPastInvoices = saved.lockedPastInvoices;
-      }
-    }
+    this.students = saved && Array.isArray(saved.students) ? saved.students : [];
+    this.classDefaults =
+      saved && Array.isArray(saved.classDefaults) && saved.classDefaults.length > 0
+        ? saved.classDefaults
+        : [...INITIAL_CLASS_DEFAULTS];
+    this.schedules = saved && Array.isArray(saved.schedules) ? saved.schedules : [];
+    this.lockedPastInvoices =
+      saved?.lockedPastInvoices && typeof saved.lockedPastInvoices === 'object'
+        ? saved.lockedPastInvoices
+        : {};
   }
 
   private persist(): void {
@@ -231,7 +237,11 @@ class FeeBackendStore {
     this.persist();
   }
 
-  syncStudents(incoming: readonly BackendStudentRef[]): void {
+  syncStudents(incoming: readonly BackendStudentRef[], shouldPersist = true): void {
+    if (!shouldPersist) {
+      this.students = [...incoming];
+      return;
+    }
     if (incoming.length === 0) return;
     const existingIds = new Set(this.students.map((s) => s.id));
     const map = new Map<string, BackendStudentRef>();

@@ -10,7 +10,7 @@ import type {
 } from '../src/types/invoices.ts';
 import type { InvoiceRefundReversalRecord } from '../src/types/waiversArrears.ts';
 import { feeBackendStore } from './feeBackendEngine.ts';
-import { readJsonStore, writeJsonStore } from './jsonPersistence.ts';
+import { readJsonStore, registerStoreReloader, writeJsonStore } from './jsonPersistence.ts';
 
 const INVOICE_STORE_FILE = 'invoice-store.json';
 
@@ -59,17 +59,26 @@ class InvoiceBackendStore {
   private readonly refundReversals: InvoiceRefundReversalRecord[] = [];
 
   constructor() {
+    this.reloadFromPersistence();
+    registerStoreReloader(INVOICE_STORE_FILE, () => this.reloadFromPersistence());
+  }
+
+  reloadFromPersistence(): void {
+    this.invoicesByCompositeKey.clear();
+    this.batches = [];
     const saved = readJsonStore<{
       invoices?: GeneratedMonthlyInvoice[];
       batches?: InvoiceGenerationBatch[];
     }>(INVOICE_STORE_FILE);
     if (saved && Array.isArray(saved.invoices)) {
       for (const inv of saved.invoices) {
-        this.invoicesByCompositeKey.set(this.compositeKey(inv.studentId, inv.billingMonth), inv);
+        if (inv && inv.studentId && inv.billingMonth) {
+          this.invoicesByCompositeKey.set(this.compositeKey(inv.studentId, inv.billingMonth), inv);
+        }
       }
-      if (Array.isArray(saved.batches)) {
-        this.batches = saved.batches;
-      }
+    }
+    if (saved && Array.isArray(saved.batches)) {
+      this.batches = saved.batches;
     }
   }
 

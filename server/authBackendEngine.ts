@@ -1,7 +1,11 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
 import type { UserProfile, UserRole } from '../src/types/auth.ts';
+import {
+  isSupabaseDurableStoreEnabled,
+  readJsonStore,
+  registerStoreReloader,
+  writeJsonStore,
+} from './jsonPersistence.ts';
 
 export interface StoredAuthUser {
   id: string;
@@ -69,10 +73,7 @@ interface SessionRecord {
 
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const BENGALI_DIGITS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'] as const;
-const DATA_DIR = process.env.VERCEL
-  ? path.join('/tmp', 'mfm-data')
-  : path.resolve(process.cwd(), 'server', '.data');
-const AUTH_STORE_FILE = path.join(DATA_DIR, 'auth-store.json');
+const AUTH_STORE_FILE = 'auth-store.json';
 const EPHEMERAL_FALLBACK_SECRET = crypto.randomBytes(32).toString('hex');
 
 interface SignedSessionPayload {
@@ -237,67 +238,79 @@ class AuthBackendStore {
   private revokedTokens = new Set<string>();
 
   constructor() {
-    this.loadOrSeedUsers();
+    this.reloadFromPersistence();
+    if (!isSupabaseDurableStoreEnabled() && this.users.length > 0 && !readJsonStore<{ users?: StoredAuthUser[] }>(AUTH_STORE_FILE)) {
+      this.persistUsers();
+    }
+    registerStoreReloader(AUTH_STORE_FILE, () => this.reloadFromPersistence());
   }
 
-  private createBootstrapUsersFromEnv(): StoredAuthUser[] {
+  private createBootstrapAdminFromEnv(): StoredAuthUser | null {
     const rawPassword = process.env.ADMIN_PASSWORD?.trim() ?? '';
     const normalizedPhone = normalizePhoneNumber(process.env.ADMIN_PHONE ?? '');
     const normalizedEmail = normalizeEmailAddress(process.env.ADMIN_EMAIL);
 
     if (rawPassword.length < 6 || (!normalizedPhone && !normalizedEmail)) {
-      return [];
+      return null;
     }
 
     const nowIso = new Date().toISOString();
     const adminCreds = hashPassword(rawPassword);
     const fullNameBn = process.env.ADMIN_NAME_BN?.trim() || 'প্রধান অ্যাডমিন';
 
-    return [
-      {
-        id: 'usr-admin-bootstrap',
-        fullNameBn,
-        phone: normalizedPhone ?? '',
-        email: normalizedEmail,
-        role: 'admin',
-        isActive: true,
-        passwordSalt: adminCreds.salt,
-        passwordHash: adminCreds.hash,
-        tokenVersion: 1,
-        isDefaultDemoAccount: false,
-        createdAtIso: nowIso,
-        updatedAtIso: nowIso,
-      },
-    ];
+    return {
+      id: 'usr-admin-bootstrap',
+      fullNameBn,
+      phone: normalizedPhone ?? '',
+      email: normalizedEmail,
+      role: 'admin',
+      isActive: true,
+      passwordSalt: adminCreds.salt,
+      passwordHash: adminCreds.hash,
+      tokenVersion: 1,
+      isDefaultDemoAccount: false,
+      createdAtIso: nowIso,
+      updatedAtIso: nowIso,
+    };
   }
 
-  private loadOrSeedUsers(): void {
-    try {
-      if (fs.existsSync(AUTH_STORE_FILE)) {
-        const raw = fs.readFileSync(AUTH_STORE_FILE, 'utf8');
-        const parsed = JSON.parse(raw) as { users?: StoredAuthUser[] };
-        if (Array.isArray(parsed.users) && parsed.users.length > 0) {
-          this.users = parsed.users;
-          return;
-        }
-      }
-    } catch {
-      // Fallback cleanly to optional env-var bootstrap
+  /**
+   * Merges the env-configured bootstrap admin without ever wiping out or overwriting
+   * previously persisted staff users or modified admin credentials.
+   */
+  private mergeBootstrapAdminIfMissing(existingUsers: StoredAuthUser[]): StoredAuthUser[] {
+    const normalizedPhone = normalizePhoneNumber(process.env.ADMIN_PHONE ?? '');
+    const normalizedEmail = normalizeEmailAddress(process.env.ADMIN_EMAIL);
+
+    const alreadyPresent = existingUsers.some(
+      (u) =>
+        u.id === 'usr-admin-bootstrap' ||
+        (normalizedPhone && u.phone === normalizedPhone) ||
+        (normalizedEmail && u.email && u.email.toLowerCase() === normalizedEmail)
+    );
+    if (alreadyPresent) {
+      return existingUsers;
     }
 
-    this.users = this.createBootstrapUsersFromEnv();
-    if (this.users.length > 0) {
-      this.persistUsers();
+    const bootstrapAdmin = this.createBootstrapAdminFromEnv();
+    if (!bootstrapAdmin) {
+      return existingUsers;
     }
+
+    return [...existingUsers, bootstrapAdmin];
+  }
+
+  reloadFromPersistence(): void {
+    const saved = readJsonStore<{ users?: StoredAuthUser[] }>(AUTH_STORE_FILE);
+    const persistedUsers =
+      saved && Array.isArray(saved.users)
+        ? saved.users.filter((u): u is StoredAuthUser => Boolean(u && u.id))
+        : [];
+    this.users = this.mergeBootstrapAdminIfMissing(persistedUsers);
   }
 
   private persistUsers(): void {
-    try {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-      fs.writeFileSync(AUTH_STORE_FILE, JSON.stringify({ users: this.users }, null, 2), 'utf8');
-    } catch {
-      // Non-fatal if filesystem is read-only; in-memory state stays authoritative
-    }
+    writeJsonStore(AUTH_STORE_FILE, { users: this.users });
   }
 
   private issueSession(user: StoredAuthUser): string {

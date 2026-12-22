@@ -9,7 +9,7 @@ import type {
   ExpenseRecord,
 } from '../src/types/expenses.ts';
 import { EXPENSE_CATEGORY_LABELS } from '../src/types/expenses.ts';
-import { readJsonStore, writeJsonStore } from './jsonPersistence.ts';
+import { readJsonStore, registerStoreReloader, writeJsonStore } from './jsonPersistence.ts';
 import { receiptBackendStore } from './receiptBackendEngine.ts';
 
 const EXPENSES_STORE_FILE = 'expenses-store.json';
@@ -27,6 +27,11 @@ class ExpenseBackendStore {
   private expenses: ExpenseRecord[] = [];
 
   constructor() {
+    this.reloadFromPersistence();
+    registerStoreReloader(EXPENSES_STORE_FILE, () => this.reloadFromPersistence());
+  }
+
+  reloadFromPersistence(): void {
     const saved = readJsonStore<{ expenses?: ExpenseRecord[] }>(EXPENSES_STORE_FILE);
     if (saved && Array.isArray(saved.expenses)) {
       this.expenses = saved.expenses;

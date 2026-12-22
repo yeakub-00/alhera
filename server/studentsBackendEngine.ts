@@ -6,7 +6,7 @@ import type {
   StudentUpdatePayload,
 } from '../src/types/finance.ts';
 import { feeBackendStore, type BackendStudentRef } from './feeBackendEngine.ts';
-import { readJsonStore, writeJsonStore } from './jsonPersistence.ts';
+import { readJsonStore, registerStoreReloader, writeJsonStore } from './jsonPersistence.ts';
 
 const STUDENTS_STORE_FILE = 'students-store.json';
 
@@ -27,6 +27,11 @@ class StudentsBackendStore {
   private nextSeq = 1001;
 
   constructor() {
+    this.reloadFromPersistence();
+    registerStoreReloader(STUDENTS_STORE_FILE, () => this.reloadFromPersistence());
+  }
+
+  reloadFromPersistence(): void {
     const saved = readJsonStore<{ students?: StudentFeeConfig[] }>(STUDENTS_STORE_FILE);
     if (saved && Array.isArray(saved.students)) {
       this.students = saved.students;
@@ -34,15 +39,15 @@ class StudentsBackendStore {
       this.students = [];
     }
     this.nextSeq = computeNextSeq(this.students);
-    this.syncToFeeEngine();
+    this.syncToFeeEngine(false);
   }
 
   private persist(): void {
     writeJsonStore(STUDENTS_STORE_FILE, { students: this.students });
-    this.syncToFeeEngine();
+    this.syncToFeeEngine(true);
   }
 
-  private syncToFeeEngine(): void {
+  private syncToFeeEngine(persistFeeStore = true): void {
     const refs: BackendStudentRef[] = this.students.map((s) => ({
       id: s.id,
       studentCode: s.studentCode,
@@ -54,7 +59,7 @@ class StudentsBackendStore {
       isArchived: s.isArchived,
       customMonthlyFeePaisa: s.customMonthlyFeePaisa,
     }));
-    feeBackendStore.syncStudents(refs);
+    feeBackendStore.syncStudents(refs, persistFeeStore);
   }
 
   private generateUniqueCode(admissionDate: string): string {

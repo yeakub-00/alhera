@@ -10,7 +10,7 @@ import type {
 } from '../src/types/waiversArrears.ts';
 import { DAKHIL_STANDARD_CLASSES, feeBackendStore } from './feeBackendEngine.ts';
 import { invoiceBackendStore } from './invoiceBackendEngine.ts';
-import { readJsonStore, writeJsonStore } from './jsonPersistence.ts';
+import { readJsonStore, registerStoreReloader, writeJsonStore } from './jsonPersistence.ts';
 import { paymentBackendStore } from './paymentBackendEngine.ts';
 
 const WAIVER_STORE_FILE = 'waiver-store.json';
@@ -39,9 +39,16 @@ class WaiverArrearsBackendStore {
   private waivers: FeeWaiverRecord[] = [];
 
   constructor() {
+    this.reloadFromPersistence();
+    registerStoreReloader(WAIVER_STORE_FILE, () => this.reloadFromPersistence());
+  }
+
+  reloadFromPersistence(): void {
     const saved = readJsonStore<{ waivers?: FeeWaiverRecord[] }>(WAIVER_STORE_FILE);
     if (saved && Array.isArray(saved.waivers)) {
       this.waivers = saved.waivers;
+    } else {
+      this.waivers = [];
     }
   }
 

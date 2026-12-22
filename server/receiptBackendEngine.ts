@@ -10,7 +10,7 @@ import type {
   ReceiptHistoryResponse,
   UpdateMadrasaProfileInput,
 } from '../src/types/receipts.ts';
-import { readJsonStore, writeJsonStore } from './jsonPersistence.ts';
+import { readJsonStore, registerStoreReloader, writeJsonStore } from './jsonPersistence.ts';
 
 const RECEIPT_STORE_FILE = 'receipt-store.json';
 
@@ -40,18 +40,24 @@ class ReceiptBackendStore {
   private readonly byPaymentId = new Map<string, IssuedReceiptRecord>();
 
   constructor() {
+    this.reloadFromPersistence();
+    registerStoreReloader(RECEIPT_STORE_FILE, () => this.reloadFromPersistence());
+  }
+
+  reloadFromPersistence(): void {
+    this.byPaymentId.clear();
     const saved = readJsonStore<{
       institution?: MadrasaProfile;
       receipts?: IssuedReceiptRecord[];
     }>(RECEIPT_STORE_FILE);
-    if (saved?.institution) {
-      this.institution = saved.institution;
-    }
-    if (saved && Array.isArray(saved.receipts)) {
-      this.receipts = saved.receipts;
-    }
+    this.institution = saved?.institution
+      ? { ...saved.institution }
+      : { ...DEFAULT_MADRASA_PROFILE };
+    this.receipts = saved && Array.isArray(saved.receipts) ? saved.receipts : [];
     for (const rcpt of this.receipts) {
-      this.byPaymentId.set(rcpt.paymentId, rcpt);
+      if (rcpt?.paymentId) {
+        this.byPaymentId.set(rcpt.paymentId, rcpt);
+      }
     }
   }
 

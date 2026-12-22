@@ -23,7 +23,7 @@ import type {
 import type { IssuedFeeLineItem } from '../src/types/receipts.ts';
 import { DAKHIL_STANDARD_CLASSES, feeBackendStore } from './feeBackendEngine.ts';
 import { invoiceBackendStore } from './invoiceBackendEngine.ts';
-import { readJsonStore, writeJsonStore } from './jsonPersistence.ts';
+import { readJsonStore, registerStoreReloader, writeJsonStore } from './jsonPersistence.ts';
 import { receiptBackendStore } from './receiptBackendEngine.ts';
 
 const PAYMENT_STORE_FILE = 'payment-store.json';
@@ -105,6 +105,14 @@ class PaymentBackendStore {
   private credits: StudentCreditRecord[] = [];
 
   constructor() {
+    this.reloadFromPersistence();
+    registerStoreReloader(PAYMENT_STORE_FILE, () => this.reloadFromPersistence());
+  }
+
+  reloadFromPersistence(): void {
+    this.receiptsByIdempotencyKey.clear();
+    this.receipts = [];
+    this.credits = [];
     const saved = readJsonStore<{
       receipts?: CollectedPaymentReceipt[];
       credits?: StudentCreditRecord[];
@@ -112,7 +120,7 @@ class PaymentBackendStore {
     if (saved && Array.isArray(saved.receipts)) {
       this.receipts = saved.receipts;
       for (const r of this.receipts) {
-        if (r.idempotencyKey) {
+        if (r?.idempotencyKey) {
           this.receiptsByIdempotencyKey.set(r.idempotencyKey, r);
         }
       }

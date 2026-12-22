@@ -13,11 +13,34 @@ import {
 import { expenseBackendStore } from './server/expenseBackendEngine.ts';
 import { feeBackendStore, type BackendStudentRef } from './server/feeBackendEngine.ts';
 import { invoiceBackendStore } from './server/invoiceBackendEngine.ts';
+import {
+  flushDirtyJsonStores,
+  hasDirtyJsonStores,
+  hydrateAllJsonStores,
+  logStorageModeOnce,
+} from './server/jsonPersistence.ts';
 import { paymentBackendStore } from './server/paymentBackendEngine.ts';
 import { receiptBackendStore } from './server/receiptBackendEngine.ts';
 import { studentsBackendStore } from './server/studentsBackendEngine.ts';
 import { waiverArrearsBackendStore } from './server/waiverArrearsBackendEngine.ts';
 import type { UserProfile, UserRole } from './src/types/auth.ts';
+
+const DURABLE_SAVE_ERROR_BN =
+  'ডেটাবেসে তথ্য সংরক্ষণ করা যায়নি। অনুগ্রহ করে ইন্টারনেট সংযোগ যাচাই করে আবার চেষ্টা করুন।';
+const DURABLE_LOAD_ERROR_BN =
+  'ডেটাবেস থেকে তথ্য লোড করা যায়নি। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।';
+
+async function commitDurableWrite(res: Response, sendSuccess: () => void): Promise<void> {
+  try {
+    await flushDirtyJsonStores();
+    sendSuccess();
+  } catch (err) {
+    console.error('[mfm-storage] Durable Supabase upsert failed:', err);
+    if (!res.headersSent) {
+      res.status(503).json({ error: DURABLE_SAVE_ERROR_BN });
+    }
+  }
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -448,6 +471,19 @@ async function verifyFirebaseIdTokenAndResolveUser(idToken: string): Promise<{
       role: resolvedRole,
     });
 
+    if (hasDirtyJsonStores()) {
+      try {
+        await flushDirtyJsonStores();
+      } catch (saveErr) {
+        console.error('[mfm-storage] Durable Supabase upsert failed (google-auth):', saveErr);
+        return {
+          user: null,
+          status: 503,
+          error: DURABLE_SAVE_ERROR_BN,
+        };
+      }
+    }
+
     pruneFirebaseTokenCache();
     verifiedFirebaseTokenCache.set(cacheKey, {
       user,
@@ -581,12 +617,37 @@ function getActorName(req: AuthenticatedRequest): string {
 }
 
 export function createExpressApp() {
+  logStorageModeOnce();
+
   const app = express();
   app.use((_req, res, next) => {
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
     next();
   });
   app.use(express.json({ limit: '5mb' }));
+
+  // Hydrate all 8 backend engines from durable Supabase mfm_state_store before handling /api/*
+  // so concurrent Vercel Lambda containers never serve stale students or lose staff access.
+  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    const reqPath = req.path;
+    if (
+      reqPath === '/auth/demo-hint' ||
+      (req.method === 'GET' && reqPath.startsWith('/print-snapshots/ps1.'))
+    ) {
+      next();
+      return;
+    }
+    hydrateAllJsonStores()
+      .then(() => {
+        next();
+      })
+      .catch((err: unknown) => {
+        console.error('[mfm-storage] Durable Supabase hydration failed:', err);
+        if (!res.headersSent) {
+          res.status(503).json({ error: DURABLE_LOAD_ERROR_BN });
+        }
+      });
+  });
 
   // --- Authentication, Self-Credentials & Simple Access Management API ---
 
@@ -650,7 +711,7 @@ export function createExpressApp() {
   app.post(
     '/api/auth/change-credentials',
     requireVerifiedSession,
-    (req: AuthenticatedRequest, res) => {
+    async (req: AuthenticatedRequest, res) => {
       const parsed = authChangeCredentialsSchema.safeParse(req.body);
       if (!parsed.success) {
         res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'অবৈধ তথ্য।' });
@@ -664,7 +725,9 @@ export function createExpressApp() {
           email: parsed.data.email,
           newPassword: parsed.data.newPassword,
         });
-        res.json(result);
+        await commitDurableWrite(res, () => {
+          res.json(result);
+        });
       } catch (err) {
         res.status(400).json({
           error: err instanceof Error ? err.message : 'তথ্য হালনাগাদ করা যায়নি।',
@@ -677,7 +740,7 @@ export function createExpressApp() {
     res.json({ users: authBackendStore.listUsers() });
   });
 
-  app.post('/api/auth/users', requireVerifiedAdmin, (req, res) => {
+  app.post('/api/auth/users', requireVerifiedAdmin, async (req, res) => {
     const parsed = authCreateUserSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'অবৈধ ব্যবহারকারীর তথ্য।' });
@@ -691,7 +754,9 @@ export function createExpressApp() {
         password: parsed.data.password,
         role: parsed.data.role,
       });
-      res.status(201).json({ user: created });
+      await commitDurableWrite(res, () => {
+        res.status(201).json({ user: created });
+      });
     } catch (err) {
       res.status(400).json({
         error: err instanceof Error ? err.message : 'নতুন এক্সেস তৈরি করা যায়নি।',
@@ -699,7 +764,7 @@ export function createExpressApp() {
     }
   });
 
-  app.patch('/api/auth/users/:userId', requireVerifiedAdmin, (req, res) => {
+  app.patch('/api/auth/users/:userId', requireVerifiedAdmin, async (req, res) => {
     const parsed = authUpdateUserSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'অবৈধ আপডেট তথ্য।' });
@@ -714,7 +779,9 @@ export function createExpressApp() {
         isActive: parsed.data.isActive,
         newPassword: parsed.data.newPassword,
       });
-      res.json({ user: updated });
+      await commitDurableWrite(res, () => {
+        res.json({ user: updated });
+      });
     } catch (err) {
       res.status(400).json({
         error: err instanceof Error ? err.message : 'ব্যবহারকারীর তথ্য হালনাগাদ করা যায়নি।',
@@ -768,7 +835,7 @@ export function createExpressApp() {
     }
   });
 
-  app.post('/api/fees/class-defaults', requireAdminRole, (req, res) => {
+  app.post('/api/fees/class-defaults', requireAdminRole, async (req, res) => {
     const parsed = classDefaultBodySchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'অবৈধ শ্রেণি ফি তথ্য।' });
@@ -784,7 +851,9 @@ export function createExpressApp() {
         },
         getActorName(req)
       );
-      res.status(201).json(created);
+      await commitDurableWrite(res, () => {
+        res.status(201).json(created);
+      });
     } catch (err) {
       res.status(400).json({
         error: err instanceof Error ? err.message : 'শ্রেণির ডিফল্ট ফি সংরক্ষণ করা যায়নি।',
@@ -792,7 +861,7 @@ export function createExpressApp() {
     }
   });
 
-  app.post('/api/fees/student-schedules', requireAdminRole, (req, res) => {
+  app.post('/api/fees/student-schedules', requireAdminRole, async (req, res) => {
     const parsed = studentScheduleBodySchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'অবৈধ ফি তথ্য।' });
@@ -811,7 +880,9 @@ export function createExpressApp() {
         },
         getActorName(req)
       );
-      res.status(201).json(created);
+      await commitDurableWrite(res, () => {
+        res.status(201).json(created);
+      });
     } catch (err) {
       res.status(400).json({
         error: err instanceof Error ? err.message : 'শিক্ষার্থীর ফি সংরক্ষণ করা যায়নি।',
@@ -819,14 +890,16 @@ export function createExpressApp() {
     }
   });
 
-  app.post('/api/fees/sync-students', requireActiveRole, (req, res) => {
+  app.post('/api/fees/sync-students', requireActiveRole, async (req, res) => {
     const parsed = syncStudentsSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'অবৈধ শিক্ষার্থী তালিকা।' });
       return;
     }
     feeBackendStore.syncStudents(parsed.data.students as BackendStudentRef[]);
-    res.json({ ok: true });
+    await commitDurableWrite(res, () => {
+      res.json({ ok: true });
+    });
   });
 
   // --- Monthly Fee Invoice Generation Backend API ---
@@ -869,7 +942,7 @@ export function createExpressApp() {
     }
   });
 
-  app.post('/api/invoices/generate', requireAdminRole, (req, res) => {
+  app.post('/api/invoices/generate', requireAdminRole, async (req, res) => {
     const parsed = invoiceGenerateBodySchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({
@@ -886,7 +959,9 @@ export function createExpressApp() {
         },
         getActorName(req)
       );
-      res.status(201).json(result);
+      await commitDurableWrite(res, () => {
+        res.status(201).json(result);
+      });
     } catch (err) {
       res.status(409).json({
         error: err instanceof Error ? err.message : 'মাসিক ইনভয়েস তৈরি করা যায়নি।',
@@ -961,7 +1036,7 @@ export function createExpressApp() {
     }
   });
 
-  app.post('/api/payments/collect', requireCollectorRole, (req, res) => {
+  app.post('/api/payments/collect', requireCollectorRole, async (req, res) => {
     const parsed = collectStudentPaymentSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({
@@ -986,7 +1061,9 @@ export function createExpressApp() {
         },
         getActorName(req)
       );
-      res.status(receipt.duplicateReplayed ? 200 : 201).json(receipt);
+      await commitDurableWrite(res, () => {
+        res.status(receipt.duplicateReplayed ? 200 : 201).json(receipt);
+      });
     } catch (err) {
       res.status(400).json({
         error: err instanceof Error ? err.message : 'পেমেন্ট সংরক্ষণ করা যায়নি।',
@@ -1013,7 +1090,7 @@ export function createExpressApp() {
     res.json(waiverArrearsBackendStore.getWaiverReport({ classNameBn, status }));
   });
 
-  app.post('/api/waivers/request', requireCollectorRole, (req, res) => {
+  app.post('/api/waivers/request', requireCollectorRole, async (req, res) => {
     const parsed = createWaiverRequestSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({
@@ -1041,7 +1118,9 @@ export function createExpressApp() {
         getActorName(req),
         isAdmin
       );
-      res.status(201).json(created);
+      await commitDurableWrite(res, () => {
+        res.status(201).json(created);
+      });
     } catch (err) {
       res.status(400).json({
         error: err instanceof Error ? err.message : 'ফি ছাড়ের আবেদন সংরক্ষণ করা যায়নি।',
@@ -1049,7 +1128,7 @@ export function createExpressApp() {
     }
   });
 
-  app.post('/api/waivers/:waiverId/decision', requireAdminRole, (req, res) => {
+  app.post('/api/waivers/:waiverId/decision', requireAdminRole, async (req, res) => {
     const parsed = decideWaiverSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({
@@ -1066,7 +1145,9 @@ export function createExpressApp() {
         },
         getActorName(req)
       );
-      res.json(updated);
+      await commitDurableWrite(res, () => {
+        res.json(updated);
+      });
     } catch (err) {
       res.status(400).json({
         error: err instanceof Error ? err.message : 'সিদ্ধান্ত সংরক্ষণ করা যায়নি।',
@@ -1093,7 +1174,7 @@ export function createExpressApp() {
     res.json(receiptBackendStore.getInstitutionProfile());
   });
 
-  app.put('/api/receipts/institution', requireAdminRole, (req, res) => {
+  app.put('/api/receipts/institution', requireAdminRole, async (req, res) => {
     const parsed = madrasaProfileUpdateSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({
@@ -1109,7 +1190,9 @@ export function createExpressApp() {
       email: parsed.data.email ? parsed.data.email : null,
       footerNoteBn: parsed.data.footerNoteBn,
     });
-    res.json(updated);
+    await commitDurableWrite(res, () => {
+      res.json(updated);
+    });
   });
 
   app.get('/api/receipts', requireActiveRole, (req, res) => {
@@ -1286,17 +1369,19 @@ export function createExpressApp() {
     }
   });
 
-  app.post('/api/students', requireAdminRole, (req, res) => {
+  app.post('/api/students', requireAdminRole, async (req, res) => {
     const parsed = studentPayloadSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'শিক্ষার্থীর তথ্য সঠিক নয়।' });
       return;
     }
     const created = studentsBackendStore.createStudent(parsed.data);
-    res.status(201).json({ student: created });
+    await commitDurableWrite(res, () => {
+      res.status(201).json({ student: created });
+    });
   });
 
-  app.put('/api/students/:studentId', requireAdminRole, (req, res) => {
+  app.put('/api/students/:studentId', requireAdminRole, async (req, res) => {
     const parsed = studentPayloadSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'শিক্ষার্থীর তথ্য সঠিক নয়।' });
@@ -1307,7 +1392,9 @@ export function createExpressApp() {
         id: req.params.studentId,
         ...parsed.data,
       });
-      res.json({ student: updated });
+      await commitDurableWrite(res, () => {
+        res.json({ student: updated });
+      });
     } catch (err) {
       res.status(404).json({
         error: err instanceof Error ? err.message : 'শিক্ষার্থী পাওয়া যায়নি।',
@@ -1315,11 +1402,13 @@ export function createExpressApp() {
     }
   });
 
-  app.post('/api/students/:studentId/archive', requireAdminRole, (req, res) => {
+  app.post('/api/students/:studentId/archive', requireAdminRole, async (req, res) => {
     const archive = Boolean((req.body as { archive?: boolean })?.archive);
     try {
       const updated = studentsBackendStore.archiveStudent(req.params.studentId, archive);
-      res.json({ student: updated });
+      await commitDurableWrite(res, () => {
+        res.json({ student: updated });
+      });
     } catch (err) {
       res.status(404).json({
         error: err instanceof Error ? err.message : 'শিক্ষার্থী পাওয়া যায়নি।',
@@ -1327,7 +1416,7 @@ export function createExpressApp() {
     }
   });
 
-  app.delete('/api/students/:studentId', requireAdminRole, (req, res) => {
+  app.delete('/api/students/:studentId', requireAdminRole, async (req, res) => {
     const invCount = invoiceBackendStore.getInvoicesForStudent(req.params.studentId).length;
     const rcptCount = receiptBackendStore.listReceiptHistory({
       studentId: req.params.studentId,
@@ -1340,7 +1429,9 @@ export function createExpressApp() {
     }
     try {
       studentsBackendStore.deleteStudent(req.params.studentId);
-      res.json({ ok: true });
+      await commitDurableWrite(res, () => {
+        res.json({ ok: true });
+      });
     } catch (err) {
       res.status(404).json({
         error: err instanceof Error ? err.message : 'শিক্ষার্থী মুছে ফেলা যায়নি।',
@@ -1348,7 +1439,7 @@ export function createExpressApp() {
     }
   });
 
-  app.post('/api/students/bulk-import', requireAdminRole, (req, res) => {
+  app.post('/api/students/bulk-import', requireAdminRole, async (req, res) => {
     const bodySchema = z.object({
       students: z.array(studentPayloadSchema).min(1).max(600),
     });
@@ -1358,7 +1449,9 @@ export function createExpressApp() {
       return;
     }
     const created = studentsBackendStore.bulkImport(parsed.data.students);
-    res.status(201).json({ students: created });
+    await commitDurableWrite(res, () => {
+      res.status(201).json({ students: created });
+    });
   });
 
   // --- Madrasa Expense Ledger & Daily/Monthly Cashbook API ---
@@ -1370,7 +1463,7 @@ export function createExpressApp() {
     res.json(expenseBackendStore.listExpenses({ dateFrom, dateTo, category, q }));
   });
 
-  app.post('/api/expenses', requireCollectorRole, (req, res) => {
+  app.post('/api/expenses', requireCollectorRole, async (req, res) => {
     const parsed = createExpenseSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({
@@ -1391,7 +1484,9 @@ export function createExpressApp() {
         },
         getActorName(req)
       );
-      res.status(201).json({ expense: created });
+      await commitDurableWrite(res, () => {
+        res.status(201).json({ expense: created });
+      });
     } catch (err) {
       res.status(400).json({
         error: err instanceof Error ? err.message : 'খরচ সংরক্ষণ করা যায়নি।',
@@ -1399,10 +1494,12 @@ export function createExpressApp() {
     }
   });
 
-  app.delete('/api/expenses/:expenseId', requireAdminRole, (req, res) => {
+  app.delete('/api/expenses/:expenseId', requireAdminRole, async (req, res) => {
     try {
       expenseBackendStore.deleteExpense(req.params.expenseId);
-      res.json({ ok: true });
+      await commitDurableWrite(res, () => {
+        res.json({ ok: true });
+      });
     } catch (err) {
       res.status(404).json({
         error: err instanceof Error ? err.message : 'খরচের ভাউচার পাওয়া যায়নি।',
@@ -1431,7 +1528,7 @@ export function createExpressApp() {
     });
   });
 
-  app.post('/api/sync/import-all', requireCollectorRole, (req, res) => {
+  app.post('/api/sync/import-all', requireCollectorRole, async (req, res) => {
     const body = (req.body ?? {}) as {
       institution?: Parameters<typeof receiptBackendStore.hydrateFromCloud>[0]['institution'];
       students?: Parameters<typeof studentsBackendStore.hydrateFromCloud>[0];
@@ -1469,7 +1566,9 @@ export function createExpressApp() {
         expenseBackendStore.replaceAllExpenses(body.expenses);
       }
 
-      res.json({ ok: true, hydratedAtIso: new Date().toISOString() });
+      await commitDurableWrite(res, () => {
+        res.json({ ok: true, hydratedAtIso: new Date().toISOString() });
+      });
     } catch (err) {
       res.status(400).json({
         error: err instanceof Error ? err.message : 'ক্লাউড ডেটা সিঙ্ক করা যায়নি।',
@@ -1638,6 +1737,12 @@ export function createExpressApp() {
 }
 
 async function startServer() {
+  try {
+    await hydrateAllJsonStores(true);
+  } catch (err) {
+    console.error('[mfm-storage] Initial Supabase hydration failed:', err);
+  }
+
   const app = createExpressApp();
 
   // --- Frontend Serving (Vite Dev Middleware or Production Static Dist) ---
