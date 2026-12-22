@@ -18,7 +18,7 @@ export interface ResetPasswordScreenProps {
 }
 
 export function ResetPasswordScreen({ mode, onBackToLogin }: ResetPasswordScreenProps) {
-  const { requestPasswordReset, updatePassword, isPreviewAuthMode } = useAuth();
+  const { requestPasswordReset, updatePassword } = useAuth();
   const [completedMessage, setCompletedMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -37,9 +37,7 @@ export function ResetPasswordScreen({ mode, onBackToLogin }: ResetPasswordScreen
     try {
       await requestPasswordReset(values.email);
       setCompletedMessage(
-        isPreviewAuthMode
-          ? `${values.email} ঠিকানায় পাসওয়ার্ড রিসেট অনুরোধ প্রিভিউ মোডে যাচাই হয়েছে। Supabase সংযুক্ত হলে এই ইমেইলে রিসেট লিংক পাঠানো হবে।`
-          : `আপনার ইমেইল (${values.email}) এ পাসওয়ার্ড পুনরুদ্ধারের লিংক পাঠানো হয়েছে। অনুগ্রহ করে ইনবক্স বা স্প্যাম ফোল্ডার দেখুন।`
+        `আপনার ইমেইল (${values.email}) এ পাসওয়ার্ড পুনরুদ্ধারের লিংক পাঠানো হয়েছে। অনুগ্রহ করে ইনবক্স বা স্প্যাম ফোল্ডার দেখুন।`
       );
     } catch (err) {
       setErrorMessage(

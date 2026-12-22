@@ -1,25 +1,13 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import { AuthProvider, useAuth } from './auth/AuthContext';
 import { FirebaseSyncProvider } from './auth/FirebaseSyncContext';
 import { canAccessRoute, hasPermission } from './auth/permissions';
 import { ProtectedRoute } from './auth/ProtectedRoute';
-import {
-  StandalonePrintReceiptPage,
-  StandalonePrintReportPage,
-} from './components/receipts';
 import { AppButton, LoadingState } from './components/ui';
 import { FirebaseErrorBoundary } from './components/ui/FirebaseErrorBoundary';
 import { AppShell } from './navigation/AppShell';
-import { BillingHubScreen } from './screens/BillingHubScreen';
-import { CollectFeeScreen } from './screens/CollectFeeScreen';
-import { DashboardScreen } from './screens/DashboardScreen';
-import { LoginScreen } from './screens/LoginScreen';
-import { ReportsReceiptsHubScreen } from './screens/ReportsReceiptsHubScreen';
-import { ResetPasswordScreen } from './screens/ResetPasswordScreen';
-import { SettingsScreen } from './screens/SettingsScreen';
-import { StudentsScreen } from './screens/StudentsScreen';
 import { queryClient } from './services/queryClient';
 import type {
   AuthScreenView,
@@ -27,6 +15,69 @@ import type {
   ReportsSubTab,
   TabRoute,
 } from './types';
+
+const StandalonePrintReceiptPage = lazy(() =>
+  import('./components/receipts/StandalonePrintReceiptPage').then((m) => ({
+    default: m.StandalonePrintReceiptPage,
+  }))
+);
+const StandalonePrintReportPage = lazy(() =>
+  import('./components/receipts/StandalonePrintReportPage').then((m) => ({
+    default: m.StandalonePrintReportPage,
+  }))
+);
+const BillingHubScreen = lazy(() =>
+  import('./screens/BillingHubScreen').then((m) => ({ default: m.BillingHubScreen }))
+);
+const CollectFeeScreen = lazy(() =>
+  import('./screens/CollectFeeScreen').then((m) => ({ default: m.CollectFeeScreen }))
+);
+const DashboardScreen = lazy(() =>
+  import('./screens/DashboardScreen').then((m) => ({ default: m.DashboardScreen }))
+);
+const LoginScreen = lazy(() =>
+  import('./screens/LoginScreen').then((m) => ({ default: m.LoginScreen }))
+);
+const ReportsReceiptsHubScreen = lazy(() =>
+  import('./screens/ReportsReceiptsHubScreen').then((m) => ({
+    default: m.ReportsReceiptsHubScreen,
+  }))
+);
+const ResetPasswordScreen = lazy(() =>
+  import('./screens/ResetPasswordScreen').then((m) => ({
+    default: m.ResetPasswordScreen,
+  }))
+);
+const SettingsScreen = lazy(() =>
+  import('./screens/SettingsScreen').then((m) => ({ default: m.SettingsScreen }))
+);
+const StudentsScreen = lazy(() =>
+  import('./screens/StudentsScreen').then((m) => ({ default: m.StudentsScreen }))
+);
+
+function ScreenFallback({ label = 'পাতা লোড হচ্ছে...' }: { label?: string }) {
+  return (
+    <div className="py-6">
+      <LoadingState label={label} rows={3} />
+    </div>
+  );
+}
+
+function FullPageFallback({ label = 'পাতা লোড হচ্ছে...' }: { label?: string }) {
+  return (
+    <div className="min-h-screen bg-[#F8FAF9] flex items-center justify-center p-6">
+      <div className="w-full max-w-md">
+        <LoadingState label={label} rows={2} />
+      </div>
+    </div>
+  );
+}
+
+function scrollToTopInstant() {
+  if (typeof window !== 'undefined') {
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }
+}
 
 function AuthenticatedWorkspace() {
   const { profile, isLoading, isRecoveryMode, exitRecoveryMode } = useAuth();
@@ -42,38 +93,44 @@ function AuthenticatedWorkspace() {
     }
   }, [profile, activeTab]);
 
+  useEffect(() => {
+    scrollToTopInstant();
+  }, [activeTab]);
+
   if (isLoading) {
-    return (
-      <div className="min-h-screen bg-[#F8FAF9] flex items-center justify-center p-6">
-        <div className="w-full max-w-md">
-          <LoadingState label="নিরাপদ সেশন যাচাই হচ্ছে..." rows={2} />
-        </div>
-      </div>
-    );
+    return <FullPageFallback label="নিরাপদ সেশন যাচাই হচ্ছে..." />;
   }
 
   if (isRecoveryMode) {
     return (
-      <ResetPasswordScreen
-        mode="update"
-        onBackToLogin={() => {
-          exitRecoveryMode();
-          setAuthView('login');
-        }}
-      />
+      <Suspense fallback={<FullPageFallback />}>
+        <ResetPasswordScreen
+          mode="update"
+          onBackToLogin={() => {
+            exitRecoveryMode();
+            setAuthView('login');
+          }}
+        />
+      </Suspense>
     );
   }
 
   if (!profile) {
     if (authView === 'forgot-password') {
       return (
-        <ResetPasswordScreen
-          mode="request"
-          onBackToLogin={() => setAuthView('login')}
-        />
+        <Suspense fallback={<FullPageFallback />}>
+          <ResetPasswordScreen
+            mode="request"
+            onBackToLogin={() => setAuthView('login')}
+          />
+        </Suspense>
       );
     }
-    return <LoginScreen onOpenForgotPassword={() => setAuthView('forgot-password')} />;
+    return (
+      <Suspense fallback={<FullPageFallback />}>
+        <LoginScreen onOpenForgotPassword={() => setAuthView('forgot-password')} />
+      </Suspense>
+    );
   }
 
   const canCollectPayments = hasPermission(profile.role, 'payments:collect');
@@ -89,12 +146,14 @@ function AuthenticatedWorkspace() {
       setReportsSubTab(subTab);
     }
     setActiveTab(tab);
+    scrollToTopInstant();
   };
 
   const openStudentFeeHistory = (studentId: string) => {
     setFeeHistoryStudentId(studentId);
     setBillingSubTab('fees');
     setActiveTab('billing');
+    scrollToTopInstant();
   };
 
   const renderProtectedScreen = () => {
@@ -110,7 +169,7 @@ function AuthenticatedWorkspace() {
           <ProtectedRoute
             requiredPermission="payments:collect"
             allowedRoles={['admin', 'accountant']}
-            onGoBack={() => setActiveTab('dashboard')}
+            onGoBack={() => navigateTo('dashboard')}
           >
             <CollectFeeScreen />
           </ProtectedRoute>
@@ -119,7 +178,7 @@ function AuthenticatedWorkspace() {
         return (
           <ProtectedRoute
             requiredPermission="students:view"
-            onGoBack={() => setActiveTab('dashboard')}
+            onGoBack={() => navigateTo('dashboard')}
           >
             <StudentsScreen onOpenStudentFeeHistory={openStudentFeeHistory} />
           </ProtectedRoute>
@@ -128,7 +187,7 @@ function AuthenticatedWorkspace() {
         return (
           <ProtectedRoute
             requiredPermission="students:view"
-            onGoBack={() => setActiveTab('dashboard')}
+            onGoBack={() => navigateTo('dashboard')}
           >
             <BillingHubScreen
               activeSubTab={billingSubTab}
@@ -139,7 +198,7 @@ function AuthenticatedWorkspace() {
               initialStudentHistoryId={feeHistoryStudentId}
               onClearInitialStudentHistory={() => setFeeHistoryStudentId(null)}
               onOpenStudentFeeHistory={openStudentFeeHistory}
-              onNavigateToCollect={canCollectPayments ? () => setActiveTab('collect') : undefined}
+              onNavigateToCollect={canCollectPayments ? () => navigateTo('collect') : undefined}
             />
           </ProtectedRoute>
         );
@@ -147,12 +206,12 @@ function AuthenticatedWorkspace() {
         return (
           <ProtectedRoute
             requiredPermission="reports:view"
-            onGoBack={() => setActiveTab('dashboard')}
+            onGoBack={() => navigateTo('dashboard')}
           >
             <ReportsReceiptsHubScreen
               activeSubTab={reportsSubTab}
               onChangeSubTab={setReportsSubTab}
-              onNavigateToCollect={canCollectPayments ? () => setActiveTab('collect') : undefined}
+              onNavigateToCollect={canCollectPayments ? () => navigateTo('collect') : undefined}
             />
           </ProtectedRoute>
         );
@@ -160,7 +219,7 @@ function AuthenticatedWorkspace() {
         return (
           <ProtectedRoute
             requiredPermission="account:manage"
-            onGoBack={() => setActiveTab('dashboard')}
+            onGoBack={() => navigateTo('dashboard')}
           >
             <SettingsScreen />
           </ProtectedRoute>
@@ -177,14 +236,14 @@ function AuthenticatedWorkspace() {
           <AppButton
             size="md"
             leftIcon={<Plus className="h-4 w-4" />}
-            onClick={() => setActiveTab('collect')}
+            onClick={() => navigateTo('collect')}
           >
             ফি আদায়
           </AppButton>
         ) : undefined
       }
     >
-      {renderProtectedScreen()}
+      <Suspense fallback={<ScreenFallback />}>{renderProtectedScreen()}</Suspense>
     </AppShell>
   );
 }
@@ -201,29 +260,33 @@ export default function App() {
 
   if (printSnapshotKey) {
     return (
-      <StandalonePrintReceiptPage
-        snapshotKey={printSnapshotKey}
-        onExitPrintMode={() => {
-          setPrintSnapshotKey(null);
-          if (typeof window !== 'undefined') {
-            window.history.replaceState({}, '', window.location.pathname);
-          }
-        }}
-      />
+      <Suspense fallback={<FullPageFallback label="প্রিন্ট রসিদ প্রস্তুত হচ্ছে..." />}>
+        <StandalonePrintReceiptPage
+          snapshotKey={printSnapshotKey}
+          onExitPrintMode={() => {
+            setPrintSnapshotKey(null);
+            if (typeof window !== 'undefined') {
+              window.history.replaceState({}, '', window.location.pathname);
+            }
+          }}
+        />
+      </Suspense>
     );
   }
 
   if (printReportKey) {
     return (
-      <StandalonePrintReportPage
-        snapshotKey={printReportKey}
-        onExitPrintMode={() => {
-          setPrintReportKey(null);
-          if (typeof window !== 'undefined') {
-            window.history.replaceState({}, '', window.location.pathname);
-          }
-        }}
-      />
+      <Suspense fallback={<FullPageFallback label="প্রিন্ট প্রতিবেদন প্রস্তুত হচ্ছে..." />}>
+        <StandalonePrintReportPage
+          snapshotKey={printReportKey}
+          onExitPrintMode={() => {
+            setPrintReportKey(null);
+            if (typeof window !== 'undefined') {
+              window.history.replaceState({}, '', window.location.pathname);
+            }
+          }}
+        />
+      </Suspense>
     );
   }
 

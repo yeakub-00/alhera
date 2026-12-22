@@ -1,4 +1,3 @@
-import { jsPDF } from 'jspdf';
 import { getAccessToken } from '../auth/tokenMemory';
 import {
   deriveRollNumberFromCode,
@@ -551,7 +550,12 @@ export async function fetchReceiptPrintSnapshot(
   if (local) return local;
   if (!key) return null;
   try {
-    const res = await fetch(`/api/print-snapshots/${encodeURIComponent(key)}`);
+    const token = getAccessToken();
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetch(`/api/print-snapshots/${encodeURIComponent(key)}`, {
+      headers,
+    });
     if (!res.ok) return null;
     const parsed = (await res.json()) as {
       receipt?: IssuedReceiptRecord;
@@ -1038,6 +1042,7 @@ export async function generateBengaliReceiptPdfBlob(
     ctx.fillText(`(${receipt.receiverNameBn})`, W - 246, sigY + 54);
     ctx.textAlign = 'left';
 
+    const { jsPDF } = await import('jspdf');
     const imgData = canvas.toDataURL('image/png');
     const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
     pdf.addImage(imgData, 'PNG', 0, 0, 210, 297, undefined, 'FAST');
@@ -1194,6 +1199,7 @@ export async function generateBengaliReceiptPdfBlob(
     y += 24;
   });
 
+  const { jsPDF } = await import('jspdf');
   const heightMm = Math.round((dynamicH / W) * 80);
   const imgData = canvas.toDataURL('image/png');
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: [80, heightMm] });

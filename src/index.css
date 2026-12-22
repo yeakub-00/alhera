@@ -53,6 +53,34 @@
   textarea {
     transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
   }
+
+  select {
+    appearance: none;
+    -webkit-appearance: none;
+    -moz-appearance: none;
+    min-height: 46px;
+    padding-top: 0.55rem;
+    padding-bottom: 0.55rem;
+    padding-left: 0.875rem;
+    padding-right: 2.35rem;
+    line-height: 1.45;
+    border-radius: 10px;
+    border-color: #CFD4D1;
+    background-color: #FFFFFF;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%234A524D' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.75rem center;
+    background-size: 16px 16px;
+    color: #161D19;
+    font-size: 0.9rem;
+    vertical-align: middle;
+  }
+
+  select:focus {
+    outline: none;
+    border-color: #0B5D3B;
+    box-shadow: 0 0 0 2px rgba(11, 93, 59, 0.15);
+  }
 }
 
 .tabular-nums-bn {

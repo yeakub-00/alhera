@@ -21,7 +21,7 @@ export function SegmentedControl<T extends string>({
       role="tablist"
       aria-label={ariaLabel}
       className={cn(
-        'inline-flex items-center gap-1 rounded-[10px] bg-[#ECEFED] p-1 overflow-x-auto scrollbar-none max-w-full',
+        'inline-flex flex-wrap items-center gap-1 rounded-[10px] bg-[#ECEFED] p-1 max-w-full',
         className
       )}
     >

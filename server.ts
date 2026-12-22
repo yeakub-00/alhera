@@ -3,8 +3,13 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 import { z } from 'zod';
-import { authBackendStore } from './server/authBackendEngine.ts';
+import {
+  authBackendStore,
+  getBootstrappedAdminEmail,
+  getSessionSigningSecret,
+} from './server/authBackendEngine.ts';
 import { expenseBackendStore } from './server/expenseBackendEngine.ts';
 import { feeBackendStore, type BackendStudentRef } from './server/feeBackendEngine.ts';
 import { invoiceBackendStore } from './server/invoiceBackendEngine.ts';
@@ -337,7 +342,8 @@ async function verifyFirebaseIdTokenAndResolveUser(idToken: string): Promise<{
     }
 
     let resolvedRole: UserRole | null = null;
-    if (email === 'mollabrothers157@gmail.com') {
+    const bootstrappedAdminEmail = getBootstrappedAdminEmail();
+    if (bootstrappedAdminEmail && email === bootstrappedAdminEmail) {
       resolvedRole = 'admin';
     } else {
       const fsBase = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
@@ -366,6 +372,52 @@ async function verifyFirebaseIdTokenAndResolveUser(idToken: string): Promise<{
             const r = staffDoc.fields.role?.stringValue;
             if (r === 'admin' || r === 'accountant' || r === 'viewer') {
               resolvedRole = r;
+            }
+          }
+        }
+      }
+
+      // Resolve pending active staff_invites by verified Google email so invited staff
+      // don't get 403 on /api/* before the client finishes claiming staff_members/{uid}.
+      if (!resolvedRole) {
+        const inviteQueryRes = await fetch(`${fsBase}:runQuery`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${idToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            structuredQuery: {
+              from: [{ collectionId: 'staff_invites' }],
+              where: {
+                fieldFilter: {
+                  field: { fieldPath: 'email' },
+                  op: 'EQUAL',
+                  value: { stringValue: email },
+                },
+              },
+              limit: 5,
+            },
+          }),
+        }).catch(() => null);
+
+        if (inviteQueryRes?.ok) {
+          const rows = (await inviteQueryRes.json()) as Array<{
+            document?: {
+              fields?: {
+                isActive?: { booleanValue?: boolean };
+                role?: { stringValue?: string };
+              };
+            };
+          }>;
+          for (const row of rows) {
+            const fields = row.document?.fields;
+            if (fields?.isActive?.booleanValue) {
+              const r = fields.role?.stringValue;
+              if (r === 'admin' || r === 'accountant' || r === 'viewer') {
+                resolvedRole = r;
+                break;
+              }
             }
           }
         }
@@ -524,23 +576,8 @@ function requireCollectorRole(req: AuthenticatedRequest, res: Response, next: Ne
     });
 }
 
-function getLegacyActorName(req: Request): string {
-  const raw = req.header('x-madrasa-actor');
-  if (raw) {
-    try {
-      return decodeURIComponent(raw).slice(0, 80);
-    } catch {
-      return 'অ্যাডমিন';
-    }
-  }
-  return 'অ্যাডমিন';
-}
-
 function getActorName(req: AuthenticatedRequest): string {
-  if (req.authUser?.fullNameBn) {
-    return req.authUser.fullNameBn;
-  }
-  return getLegacyActorName(req);
+  return req.authUser?.fullNameBn ?? 'অ্যাডমিন';
 }
 
 export function createExpressApp() {
@@ -1187,7 +1224,7 @@ export function createExpressApp() {
     const collectionPercent =
       totalPayablePaisa > 0
         ? Math.min(100, Math.round((totalCollectedPaisa / totalPayablePaisa) * 1000) / 10)
-        : 100;
+        : 0;
 
     res.json({
       generatedAtIso: new Date().toISOString(),
@@ -1436,9 +1473,10 @@ export function createExpressApp() {
     }
   });
 
-  // --- Ephemeral Cross-Partition Print Snapshot API ---
+  // --- Signed Short-Lived Cross-Instance Print Snapshot API ---
   const PRINT_SNAPSHOT_TTL_MS = 15 * 60 * 1000;
   const PRINT_SNAPSHOT_MAX_ENTRIES = 100;
+  const PRINT_TOKEN_MAX_CHARS = 16000;
   const printSnapshots = new Map<
     string,
     { payload: Record<string, unknown>; expiresAtMs: number }
@@ -1458,31 +1496,138 @@ export function createExpressApp() {
     }
   };
 
-  app.post('/api/print-snapshots', requireActiveRole, (req, res) => {
-    prunePrintSnapshots();
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const kind = body.kind === 'report' ? 'report' : body.kind === 'receipt' ? 'receipt' : null;
-    if (!kind) {
-      res.status(400).json({ error: 'প্রিন্ট ডেটার ধরন সঠিক নয়।' });
-      return;
+  const signPrintSnapshotToken = (payload: Record<string, unknown>): string | null => {
+    try {
+      const envelope = JSON.stringify({
+        exp: Date.now() + PRINT_SNAPSHOT_TTL_MS,
+        p: payload,
+      });
+      const compressed = zlib.deflateRawSync(Buffer.from(envelope, 'utf8')).toString('base64url');
+      if (compressed.length > PRINT_TOKEN_MAX_CHARS) {
+        return null;
+      }
+      const sig = crypto
+        .createHmac('sha256', getSessionSigningSecret())
+        .update(compressed)
+        .digest('base64url');
+      return `ps1.${compressed}.${sig}`;
+    } catch {
+      return null;
     }
-    const key = crypto.randomBytes(18).toString('base64url');
-    printSnapshots.set(key, {
-      payload: body,
-      expiresAtMs: Date.now() + PRINT_SNAPSHOT_TTL_MS,
-    });
-    res.status(201).json({ key });
+  };
+
+  const verifyPrintSnapshotToken = (token: string): Record<string, unknown> | null => {
+    if (!token.startsWith('ps1.')) return null;
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    const [, compressed, providedSig] = parts;
+    if (!compressed || !providedSig) return null;
+    try {
+      const expectedSig = crypto
+        .createHmac('sha256', getSessionSigningSecret())
+        .update(compressed)
+        .digest('base64url');
+      const a = Buffer.from(providedSig, 'utf8');
+      const b = Buffer.from(expectedSig, 'utf8');
+      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+      const inflated = zlib.inflateRawSync(Buffer.from(compressed, 'base64url')).toString('utf8');
+      const parsed = JSON.parse(inflated) as { exp?: number; p?: Record<string, unknown> };
+      if (typeof parsed.exp !== 'number' || Date.now() > parsed.exp || !parsed.p) {
+        return null;
+      }
+      return parsed.p;
+    } catch {
+      return null;
+    }
+  };
+
+  app.post('/api/print-snapshots', requireActiveRole, (req, res) => {
+    try {
+      prunePrintSnapshots();
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const kind = body.kind === 'report' ? 'report' : body.kind === 'receipt' ? 'receipt' : null;
+      if (!kind) {
+        res.status(400).json({ error: 'প্রিন্ট ডেটার ধরন সঠিক নয়।' });
+        return;
+      }
+      // Prefer stateless signed token so links work across Vercel serverless instances
+      const signedKey = signPrintSnapshotToken(body);
+      if (signedKey) {
+        res.status(201).json({ key: signedKey, signed: true });
+        return;
+      }
+      // Fallback for oversized HTML reports: store in local cache & require auth when fetching
+      const key = crypto.randomBytes(18).toString('base64url');
+      printSnapshots.set(key, {
+        payload: body,
+        expiresAtMs: Date.now() + PRINT_SNAPSHOT_TTL_MS,
+      });
+      res.status(201).json({ key, signed: false });
+    } catch {
+      res.status(500).json({ error: 'প্রিন্ট স্ন্যাপশট প্রস্তুত করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।' });
+    }
   });
 
-  app.get('/api/print-snapshots/:key', (req, res) => {
-    prunePrintSnapshots();
-    const key = typeof req.params.key === 'string' ? req.params.key.trim() : '';
-    const entry = key ? printSnapshots.get(key) : undefined;
-    if (!entry || entry.expiresAtMs <= Date.now()) {
-      res.status(404).json({ error: 'প্রিন্ট করার তথ্য পাওয়া যায়নি অথবা মেয়াদ শেষ হয়েছে।' });
+  app.get('/api/print-snapshots/:key', (req: AuthenticatedRequest, res) => {
+    try {
+      prunePrintSnapshots();
+      const key = typeof req.params.key === 'string' ? req.params.key.trim() : '';
+      if (!key) {
+        res.status(400).json({ error: 'অবৈধ প্রিন্ট লিংক।' });
+        return;
+      }
+      // Signed self-contained token: works across all serverless instances without session lookup
+      if (key.startsWith('ps1.')) {
+        const verifiedPayload = verifyPrintSnapshotToken(key);
+        if (!verifiedPayload) {
+          res.status(410).json({ error: 'প্রিন্ট লিংকটির মেয়াদ শেষ হয়েছে অথবা অবৈধ। পুনরায় প্রিন্ট চাপুন।' });
+          return;
+        }
+        res.json(verifiedPayload);
+        return;
+      }
+      // Plain cache key: require verified active session to prevent unauthorized reads
+      void resolveRequestUserAsync(req)
+        .then(({ user }) => {
+          if (!user) {
+            res.status(401).json({ error: 'প্রিন্ট তথ্য দেখার জন্য অনুগ্রহ করে লগইন করুন।' });
+            return;
+          }
+          const entry = printSnapshots.get(key);
+          if (!entry || entry.expiresAtMs <= Date.now()) {
+            res.status(404).json({
+              error: 'প্রিন্ট করার তথ্য পাওয়া যায়নি অথবা সার্ভার রিস্টার্টের কারণে মেয়াদ শেষ হয়েছে। মূল পাতা থেকে আবার প্রিন্ট চাপুন।',
+            });
+            return;
+          }
+          res.json(entry.payload);
+        })
+        .catch(() => {
+          res.status(500).json({ error: 'প্রিন্ট তথ্য লোড করা যায়নি।' });
+        });
+    } catch {
+      res.status(500).json({ error: 'প্রিন্ট তথ্য লোড করা যায়নি।' });
+    }
+  });
+
+  // Global Express 404 handler for unknown /api/* routes
+  app.use('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'অনুরোধকৃত API ঠিকানা পাওয়া যায়নি।' });
+  });
+
+  // Global Express error handler — always return structured Bangla JSON instead of crashing (502)
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (res.headersSent) return;
+    const isSyntaxErr =
+      err instanceof SyntaxError && 'status' in err && (err as { status?: number }).status === 400;
+    if (isSyntaxErr) {
+      res.status(400).json({ error: 'প্রেরিত তথ্যের ফরম্যাট সঠিক নয়।' });
       return;
     }
-    res.json(entry.payload);
+    console.error('[mfm-server error]', err);
+    res.status(500).json({
+      error: 'সার্ভারে সাময়িক ত্রুটি দেখা দিয়েছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।',
+    });
   });
 
   return app;

@@ -209,12 +209,12 @@ export function WaiverArrearsScreen({
   const arrears = arrearsQuery.data;
   const waiverReport = waiverReportQuery.data;
 
-  const handleExportDueExcel = () => {
+  const handleExportDueExcel = async () => {
     if (!arrears || arrears.items.length === 0) return;
     setBusyExport('excel');
     setPrintPageUrl(null);
     try {
-      const filename = exportDueListToExcel(arrears.items, {
+      const filename = await exportDueListToExcel(arrears.items, {
         classNameBn: arrearClass,
         billingMonth: arrearMonth,
         totalOutstandingPaisa: arrears.summary.totalOutstandingPaisa,
@@ -252,11 +252,10 @@ export function WaiverArrearsScreen({
   return (
     <div className="space-y-5">
       {/* Top Header & Sub-View Switcher */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-        <SectionHeader
-          title="ফি ছাড় ও বকেয়া"
-          subtitle="অনুমোদিত মওকুফ, ছাড়ের প্রতিবেদন ও বকেয়া তালিকা"
-        />
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <p className="text-sm text-[#666E69]">
+          অনুমোদিত মওকুফ, ছাড়ের প্রতিবেদন ও বকেয়া তালিকা
+        </p>
 
         {canRequestWaiver && (
           <AppButton
@@ -388,7 +387,7 @@ export function WaiverArrearsScreen({
                       aria-label="শ্রেণি অনুযায়ী বকেয়া ফিল্টার"
                       value={arrearClass}
                       onChange={(e) => setArrearClass(e.target.value)}
-                      className="w-full min-h-[48px] rounded-xl bg-white border border-[#CBD7D1] px-3.5 text-sm font-medium text-[#0F1F18] focus:outline-none focus:border-[#0B5D3B]"
+                      className="w-full min-h-[46px] rounded-xl bg-white border border-[#CBD7D1] px-3.5 text-sm font-medium text-[#0F1F18] focus:outline-none focus:border-[#0B5D3B]"
                     >
                       <option value="all">সকল শ্রেণি</option>
                       {arrears.availableClasses.map((cls) => (
@@ -403,7 +402,7 @@ export function WaiverArrearsScreen({
                       aria-label="বিলিং মাস অনুযায়ী বকেয়া ফিল্টার"
                       value={arrearMonth}
                       onChange={(e) => setArrearMonth(e.target.value)}
-                      className="w-full min-h-[48px] rounded-xl bg-white border border-[#CBD7D1] px-3.5 text-sm font-medium text-[#0F1F18] focus:outline-none focus:border-[#0B5D3B]"
+                      className="w-full min-h-[46px] rounded-xl bg-white border border-[#CBD7D1] px-3.5 text-sm font-medium text-[#0F1F18] focus:outline-none focus:border-[#0B5D3B]"
                     >
                       <option value="all">সকল বিলিং মাস</option>
                       {arrears.availableBillingMonths.map((month) => (
@@ -426,7 +425,7 @@ export function WaiverArrearsScreen({
                       isLoading={busyExport === 'excel'}
                       disabled={arrears.items.length === 0 || busyExport !== null}
                       leftIcon={<Download className="h-4 w-4" />}
-                      onClick={handleExportDueExcel}
+                      onClick={() => void handleExportDueExcel()}
                     >
                       বকেয়া Excel (.xlsx)
                     </AppButton>

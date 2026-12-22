@@ -75,7 +75,7 @@ export function FeeConfigScreen({
   const canManageFees = hasPermission(profile?.role, 'fees:manage');
 
   const [referenceMonth, setReferenceMonth] = useState<string>('2026-12');
-  const [activeSection, setActiveSection] = useState<FeeTabSection>('students');
+  const [activeSection, setActiveSection] = useState<FeeTabSection>('classes');
   const [searchQuery, setSearchQuery] = useState('');
   const [historyStudentId, setHistoryStudentId] = useState<string | null>(
     initialStudentHistoryId ?? null
@@ -95,7 +95,11 @@ export function FeeConfigScreen({
   const overviewQuery = useQuery({
     queryKey: ['fee-config-overview', referenceMonth, profile?.role],
     queryFn: async () => {
-      const students = await listStudents(profile?.role);
+      const students = await qc.fetchQuery({
+        queryKey: ['students', profile?.role],
+        queryFn: () => listStudents(profile?.role),
+        staleTime: 1000 * 30,
+      });
       await syncStudentsToFeeBackend(profile, students);
       return fetchFeeConfigOverview(profile, referenceMonth);
     },

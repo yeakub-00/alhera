@@ -82,30 +82,30 @@ export function ReceiptDocumentPreview({ receipt, layout }: ReceiptDocumentPrevi
 
         {/* Serial No & Money Receipt */}
         <div className="rounded-lg bg-[#ECFDF5] border border-[#B7E2CF] px-3 py-1.5 flex items-center justify-between text-xs">
-          <span className="font-bold text-[#0B5D3B]">Money Receipt (মানি রসিদ)</span>
+          <span className="font-bold text-[#0B5D3B]">মানি রসিদ</span>
           <span className="font-bold text-[#0F1F18] tabular-nums-bn">
-            Serial #{toBengaliDigits(receipt.receiptNumber)}
+            রসিদ নং {toBengaliDigits(receipt.receiptNumber)}
           </span>
         </div>
 
         {/* Key-Value Lines */}
         <div className="space-y-1.5 text-xs">
           <div className="flex justify-between gap-2 pb-1 border-b border-dashed border-[#EDF2EF]">
-            <span className="text-[#687C72] shrink-0">Cadet Name (শিক্ষার্থী)</span>
+            <span className="text-[#687C72] shrink-0">শিক্ষার্থীর নাম</span>
             <span className="font-semibold text-right">{receipt.studentNameBn}</span>
           </div>
           <div className="flex justify-between gap-2 pb-1 border-b border-dashed border-[#EDF2EF]">
-            <span className="text-[#687C72] shrink-0">Cadet No · Roll · Class</span>
+            <span className="text-[#687C72] shrink-0">আইডি · রোল · শ্রেণি</span>
             <span className="font-semibold text-right">
               {receipt.studentCode} · রোল {rollLabel} · {receipt.classNameBn}
             </span>
           </div>
           <div className="flex justify-between gap-2 pb-1 border-b border-dashed border-[#EDF2EF]">
-            <span className="text-[#687C72] shrink-0">Date (তারিখ)</span>
+            <span className="text-[#687C72] shrink-0">তারিখ</span>
             <span className="font-semibold text-right tabular-nums-bn">{dateTimeLabel}</span>
           </div>
           <div className="flex justify-between gap-2 pb-1 border-b border-dashed border-[#EDF2EF]">
-            <span className="text-[#687C72] shrink-0">Month (মাস)</span>
+            <span className="text-[#687C72] shrink-0">মাস</span>
             <span className="font-semibold text-right">{monthsLabel}</span>
           </div>
           <div className="flex justify-between gap-2 pb-1 border-b border-dashed border-[#EDF2EF]">
@@ -208,45 +208,45 @@ export function ReceiptDocumentPreview({ receipt, layout }: ReceiptDocumentPrevi
       {/* Serial No | Money Receipt Pill | Date */}
       <div className="flex flex-wrap items-center justify-between gap-3 py-1">
         <div className="text-sm font-semibold text-[#44594F]">
-          Serial No:{' '}
+          রসিদ নং:{' '}
           <span className="text-base font-bold text-[#0F1F18] tabular-nums-bn">
             {toBengaliDigits(receipt.receiptNumber)}
           </span>
         </div>
         <div className="px-5 py-1 rounded-full border-2 border-[#0B5D3B] bg-[#ECFDF5] text-sm font-bold text-[#0B5D3B]">
-          Money Receipt (মানি রসিদ)
+          মানি রসিদ
         </div>
         <div className="text-sm font-semibold text-[#44594F] tabular-nums-bn">
-          Date: <span className="font-bold text-[#0F1F18]">{dateOnlyLabel}</span>
+          তারিখ: <span className="font-bold text-[#0F1F18]">{dateOnlyLabel}</span>
         </div>
       </div>
 
-      {/* Student Metadata Box matching photo (Cadet Name, Cadet No, Roll, Class, Month) */}
+      {/* Student Metadata Box */}
       <div className="rounded-xl border border-[#CBD7D1] bg-[#F8FAF9] px-4 py-3 space-y-2 text-sm">
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 border-b border-dashed border-[#D4DFD9] pb-2">
           <div className="sm:col-span-7 flex items-baseline gap-2">
             <span className="text-xs font-semibold text-[#687C72] shrink-0">
-              Cadet Name (শিক্ষার্থী):
+              শিক্ষার্থীর নাম:
             </span>
             <span className="font-bold text-[#0F1F18]">{receipt.studentNameBn}</span>
           </div>
           <div className="sm:col-span-5 flex items-baseline gap-2 sm:justify-end">
-            <span className="text-xs font-semibold text-[#687C72] shrink-0">Cadet No:</span>
+            <span className="text-xs font-semibold text-[#687C72] shrink-0">শিক্ষার্থী আইডি:</span>
             <span className="font-bold text-[#0F1F18] tabular-nums-bn">{receipt.studentCode}</span>
           </div>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-12 gap-2 border-b border-dashed border-[#D4DFD9] pb-2">
           <div className="sm:col-span-3 flex items-baseline gap-1.5">
-            <span className="text-xs font-semibold text-[#687C72] shrink-0">Roll:</span>
+            <span className="text-xs font-semibold text-[#687C72] shrink-0">রোল:</span>
             <span className="font-bold text-[#0F1F18] tabular-nums-bn">{rollLabel}</span>
           </div>
           <div className="sm:col-span-4 flex items-baseline gap-1.5">
-            <span className="text-xs font-semibold text-[#687C72] shrink-0">Class:</span>
+            <span className="text-xs font-semibold text-[#687C72] shrink-0">শ্রেণি:</span>
             <span className="font-semibold text-[#0F1F18]">{receipt.classNameBn}</span>
           </div>
           <div className="col-span-2 sm:col-span-5 flex items-baseline gap-1.5 sm:justify-end">
-            <span className="text-xs font-semibold text-[#687C72] shrink-0">Month (মাস):</span>
+            <span className="text-xs font-semibold text-[#687C72] shrink-0">মাস:</span>
             <span className="font-bold text-[#0B5D3B]">{monthsLabel}</span>
           </div>
         </div>
@@ -265,11 +265,11 @@ export function ReceiptDocumentPreview({ receipt, layout }: ReceiptDocumentPrevi
         <table className="w-full text-sm border-collapse">
           <thead>
             <tr className="bg-[#ECFDF5] text-[#0B5D3B] text-xs font-bold border-b border-[#94A3B8]">
-              <th className="text-center px-3 py-2 w-14 border-r border-[#CBD7D1]">SL No.</th>
+              <th className="text-center px-3 py-2 w-14 border-r border-[#CBD7D1]">ক্রমিক</th>
               <th className="text-left px-3.5 py-2 border-r border-[#CBD7D1]">
-                Particulars (খাতের বিবরণ)
+                খাতের বিবরণ
               </th>
-              <th className="text-right px-3.5 py-2 w-36">Amount (TK)</th>
+              <th className="text-right px-3.5 py-2 w-36">পরিমাণ (টাকা)</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[#DCE5E0]">
@@ -279,11 +279,10 @@ export function ReceiptDocumentPreview({ receipt, layout }: ReceiptDocumentPrevi
               return (
                 <tr key={def.key} className={hasValue ? 'bg-[#F8FAF9]' : 'bg-white'}>
                   <td className="px-3 py-1.5 text-center font-semibold text-[#44594F] border-r border-[#DCE5E0] tabular-nums-bn">
-                    {def.slNo}.
+                    {toBengaliDigits(def.slNo)}.
                   </td>
                   <td className="px-3.5 py-1.5 border-r border-[#DCE5E0]">
-                    <span className="font-medium text-[#0F1F18]">{def.labelEn}</span>
-                    <span className="ml-2 text-xs text-[#687C72]">({def.labelBn})</span>
+                    <span className="font-medium text-[#0F1F18]">{def.labelBn}</span>
                     {matched?.monthLabelBn && (
                       <span className="ml-1.5 text-xs font-semibold text-[#0B5D3B]">
                         · {matched.monthLabelBn}
@@ -304,10 +303,10 @@ export function ReceiptDocumentPreview({ receipt, layout }: ReceiptDocumentPrevi
             {/* 14. Previous due */}
             <tr className="bg-[#FAFBFB] border-t-2 border-[#CBD7D1]">
               <td className="px-3 py-2 text-center font-semibold text-[#44594F] border-r border-[#DCE5E0]">
-                14.
+                ১৪.
               </td>
               <td className="px-3.5 py-2 border-r border-[#DCE5E0] font-semibold text-[#0F1F18]">
-                Previous due <span className="ml-1 text-xs font-normal text-[#687C72]">(পূর্বের বকেয়া)</span>
+                পূর্বের বকেয়া
               </td>
               <td className="px-3.5 py-2 text-right font-bold tabular-nums-bn text-[#B45309]">
                 {formatBDT(previousDuePaisa)}
@@ -317,10 +316,10 @@ export function ReceiptDocumentPreview({ receipt, layout }: ReceiptDocumentPrevi
             {/* 15. Paid */}
             <tr className="bg-[#ECFDF5]/60">
               <td className="px-3 py-2 text-center font-semibold text-[#0B5D3B] border-r border-[#DCE5E0]">
-                15.
+                ১৫.
               </td>
               <td className="px-3.5 py-2 border-r border-[#DCE5E0] font-bold text-[#0B5D3B]">
-                Paid <span className="ml-1 text-xs font-normal text-[#44594F]">(পরিশোধিত)</span>
+                পরিশোধিত
               </td>
               <td className="px-3.5 py-2 text-right font-bold text-base tabular-nums-bn text-[#0B5D3B]">
                 {formatBDT(receipt.amountReceivedPaisa)}
@@ -330,10 +329,10 @@ export function ReceiptDocumentPreview({ receipt, layout }: ReceiptDocumentPrevi
             {/* 16. Due */}
             <tr className="bg-[#FAFBFB]">
               <td className="px-3 py-2 text-center font-semibold text-[#44594F] border-r border-[#DCE5E0]">
-                16.
+                ১৬.
               </td>
               <td className="px-3.5 py-2 border-r border-[#DCE5E0] font-semibold text-[#0F1F18]">
-                Due <span className="ml-1 text-xs font-normal text-[#687C72]">(অবশিষ্ট বকেয়া)</span>
+                অবশিষ্ট বকেয়া
               </td>
               <td
                 className={`px-3.5 py-2 text-right font-bold tabular-nums-bn ${
@@ -347,7 +346,7 @@ export function ReceiptDocumentPreview({ receipt, layout }: ReceiptDocumentPrevi
             {/* In Total */}
             <tr className="bg-[#F2F6F4] border-t-2 border-[#94A3B8]">
               <td colSpan={2} className="px-3.5 py-2 font-bold text-[#0F1F18] border-r border-[#DCE5E0]">
-                In Total : <span className="ml-1 text-xs font-medium text-[#44594F]">(সর্বমোট বিল)</span>
+                সর্বমোট বিল :
               </td>
               <td className="px-3.5 py-2 text-right font-bold text-base tabular-nums-bn text-[#0F1F18]">
                 {formatBDT(inTotalPaisa)}
@@ -357,7 +356,7 @@ export function ReceiptDocumentPreview({ receipt, layout }: ReceiptDocumentPrevi
             {/* In Words */}
             <tr className="bg-white border-t border-[#CBD7D1]">
               <td colSpan={3} className="px-3.5 py-2.5 text-sm">
-                <span className="font-bold text-[#0F1F18]">In Words (কথায়) : </span>
+                <span className="font-bold text-[#0F1F18]">কথায় : </span>
                 <span className="font-semibold text-[#0B5D3B]">{inWordsText}</span>
               </td>
             </tr>
@@ -377,19 +376,16 @@ export function ReceiptDocumentPreview({ receipt, layout }: ReceiptDocumentPrevi
         </p>
       )}
 
-      {/* Signatures matching photo footer */}
+      {/* Signatures */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 pt-8 items-end text-center text-xs text-[#44594F]">
         <div className="border-t border-[#94A3B8] pt-2">
-          Observer&apos;s Signature (পর্যবেক্ষকের স্বাক্ষর)
+          পর্যবেক্ষকের স্বাক্ষর
         </div>
-        <div className="font-semibold italic text-[#0B5D3B] pb-1">
-          NB. Please save the receipt
-          <span className="block text-[11px] not-italic font-normal text-[#687C72] mt-0.5">
-            (রসিদটি অনুগ্রহ করে সংরক্ষণ করুন)
-          </span>
+        <div className="font-semibold text-[#0B5D3B] pb-1">
+          রসিদটি অনুগ্রহ করে সংরক্ষণ করুন
         </div>
         <div className="border-t border-[#94A3B8] pt-2">
-          Accountant&apos;s Signature ({receipt.receiverNameBn})
+          হিসাবরক্ষকের স্বাক্ষর ({receipt.receiverNameBn})
         </div>
       </div>
     </div>

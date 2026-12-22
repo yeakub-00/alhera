@@ -18,9 +18,31 @@ function buildHeaders(includeJson = true): Record<string, string> {
   return headers;
 }
 
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs = 15000
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error('সার্ভার থেকে উত্তর আসতে দেরি হচ্ছে। আবার চেষ্টা করুন।');
+    }
+    throw new Error('সার্ভারের সাথে সংযোগ স্থাপন করা যায়নি। কিছুক্ষণ পর আবার চেষ্টা করুন।');
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 async function parseJson<T>(res: Response, fallbackMsg: string): Promise<T> {
   const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
   if (!res.ok) {
+    if (res.status >= 502 && res.status <= 504) {
+      throw new Error('সার্ভার সাময়িকভাবে ব্যস্ত (502)। অনুগ্রহ করে পুনরায় চেষ্টা করুন।');
+    }
     throw new Error(data.error ?? fallbackMsg);
   }
   return data;
@@ -39,7 +61,7 @@ export async function fetchExpenses(filters?: {
   if (filters?.q) params.set('q', filters.q);
 
   const query = params.toString();
-  const res = await fetch(`/api/expenses${query ? `?${query}` : ''}`, {
+  const res = await fetchWithTimeout(`/api/expenses${query ? `?${query}` : ''}`, {
     method: 'GET',
     headers: buildHeaders(false),
   });
@@ -47,7 +69,7 @@ export async function fetchExpenses(filters?: {
 }
 
 export async function createExpenseVoucher(input: CreateExpenseInput): Promise<ExpenseRecord> {
-  const res = await fetch('/api/expenses', {
+  const res = await fetchWithTimeout('/api/expenses', {
     method: 'POST',
     headers: buildHeaders(true),
     body: JSON.stringify(input),
@@ -57,7 +79,7 @@ export async function createExpenseVoucher(input: CreateExpenseInput): Promise<E
 }
 
 export async function deleteExpenseVoucher(expenseId: string): Promise<void> {
-  const res = await fetch(`/api/expenses/${encodeURIComponent(expenseId)}`, {
+  const res = await fetchWithTimeout(`/api/expenses/${encodeURIComponent(expenseId)}`, {
     method: 'DELETE',
     headers: buildHeaders(false),
   });
@@ -73,7 +95,7 @@ export async function fetchCashbookReport(filters?: {
   if (filters?.dateTo) params.set('dateTo', filters.dateTo);
 
   const query = params.toString();
-  const res = await fetch(`/api/cashbook${query ? `?${query}` : ''}`, {
+  const res = await fetchWithTimeout(`/api/cashbook${query ? `?${query}` : ''}`, {
     method: 'GET',
     headers: buildHeaders(false),
   });

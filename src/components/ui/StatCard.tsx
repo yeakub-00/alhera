@@ -26,10 +26,10 @@ export function StatCard({
 }: StatCardProps) {
   return (
     <AppCard className="p-4 flex flex-col justify-between gap-2.5">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium text-[#4A524D] truncate">{label}</span>
+      <div className="flex items-start justify-between gap-2">
+        <span className="text-xs font-medium text-[#4A524D] leading-snug">{label}</span>
         {icon && (
-          <span className="text-[#666E69] shrink-0" aria-hidden="true">
+          <span className="text-[#666E69] shrink-0 mt-0.5" aria-hidden="true">
             {icon}
           </span>
         )}
@@ -39,7 +39,7 @@ export function StatCard({
           {value}
         </p>
         {meta && (
-          <p className="mt-1 text-xs text-[#666E69] truncate tabular-nums-bn">{meta}</p>
+          <p className="mt-1 text-xs text-[#666E69] leading-snug tabular-nums-bn">{meta}</p>
         )}
       </div>
     </AppCard>

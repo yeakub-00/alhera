@@ -44,7 +44,8 @@ export interface FirestoreErrorInfo {
 }
 
 export const MADRASA_TENANT_ID = 'al_hera_dakhil';
-export const BOOTSTRAPPED_ADMIN_EMAIL = 'mollabrothers157@gmail.com';
+export const BOOTSTRAPPED_ADMIN_EMAIL =
+  (import.meta.env.VITE_BOOTSTRAPPED_ADMIN_EMAIL as string | undefined)?.trim().toLowerCase() ?? '';
 
 const app: FirebaseApp = initializeApp(firebaseConfig);
 export const db: Firestore = getFirestore(app, firebaseConfig.firestoreDatabaseId);

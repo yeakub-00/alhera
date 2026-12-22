@@ -1,4 +1,3 @@
-import * as XLSX from 'xlsx';
 import type { StudentCreatePayload, StudentStatus } from '../types';
 import { bdtToPaisa, normalizeNumericInput } from './currency';
 import {
@@ -483,7 +482,8 @@ export function validateStudentMatrix(
   };
 }
 
-export function extractMatrixFromSpreadsheetBuffer(buffer: ArrayBuffer): string[][] {
+export async function extractMatrixFromSpreadsheetBuffer(buffer: ArrayBuffer): Promise<string[][]> {
+  const XLSX = await import('xlsx');
   const workbook = XLSX.read(buffer, { type: 'array' });
   const firstSheetName = workbook.SheetNames[0];
   if (!firstSheetName) return [];
@@ -509,7 +509,7 @@ export async function parseAndValidateSpreadsheetFile(
     matrix = parseCsvMatrix(text);
   } else {
     const buffer = await file.arrayBuffer();
-    matrix = extractMatrixFromSpreadsheetBuffer(buffer);
+    matrix = await extractMatrixFromSpreadsheetBuffer(buffer);
   }
 
   return {
@@ -550,7 +550,8 @@ export function buildSampleStudentsCsv(): string {
   return `\uFEFF${lines.join('\r\n')}`;
 }
 
-export function buildSampleStudentsExcelBlob(): Blob {
+export async function buildSampleStudentsExcelBlob(): Promise<Blob> {
+  const XLSX = await import('xlsx');
   const worksheet = XLSX.utils.aoa_to_sheet([SAMPLE_HEADERS, ...SAMPLE_ROWS]);
   worksheet['!cols'] = [
     { wch: 26 },

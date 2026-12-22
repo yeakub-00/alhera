@@ -1,4 +1,4 @@
-import { ChevronRight, GraduationCap, Users, Wallet } from 'lucide-react';
+import { ChevronRight, GraduationCap, UserPlus, Users, Wallet } from 'lucide-react';
 import {
   EmptyState,
   ErrorState,
@@ -156,7 +156,10 @@ export function ClassDirectoryGrid({
                     ) : hasStudents ? (
                       <StatusText tone="success" label="বকেয়া নেই" />
                     ) : (
-                      <StatusText tone="neutral" label="শিক্ষার্থী যোগ করুন" />
+                      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0B5D3B]">
+                        <UserPlus className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                        <span>শিক্ষার্থী যোগ করুন</span>
+                      </span>
                     )}
                   </div>
                 </div>

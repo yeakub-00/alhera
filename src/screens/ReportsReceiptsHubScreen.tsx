@@ -30,7 +30,7 @@ export function ReportsReceiptsHubScreen({
       <div
         role="tablist"
         aria-label="রসিদ ও রিপোর্ট উপ-বিভাগ"
-        className="flex items-center gap-1 border-b border-[#E3E6E4] overflow-x-auto no-scrollbar"
+        className="flex flex-wrap items-center gap-x-1 gap-y-0 border-b border-[#E3E6E4]"
       >
         {SUB_TABS.map((tab) => {
           const Icon = tab.icon;

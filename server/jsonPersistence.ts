@@ -5,7 +5,20 @@ const DATA_DIR = process.env.VERCEL
   ? path.join('/tmp', 'mfm-data')
   : path.resolve(process.cwd(), 'server', '.data');
 
+export const isEphemeralServerlessStorage = Boolean(process.env.VERCEL);
+
+let warnedEphemeral = false;
+function warnIfEphemeral(): void {
+  if (isEphemeralServerlessStorage && !warnedEphemeral) {
+    warnedEphemeral = true;
+    console.warn(
+      '[mfm-storage] Running on ephemeral /tmp storage in serverless mode. Use Cloud Firestore for durable multi-device data and staff invites.'
+    );
+  }
+}
+
 export function readJsonStore<T>(filename: string): T | null {
+  warnIfEphemeral();
   try {
     const filePath = path.join(DATA_DIR, filename);
     if (!fs.existsSync(filePath)) return null;

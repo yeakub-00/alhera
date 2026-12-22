@@ -288,13 +288,17 @@ export function ReportsScreen() {
   const expenseList = expensesQuery.data;
   const overview = summaryQuery.data;
 
-  const handleExportCashbookExcel = () => {
-    if (!cashbook) return;
+  const hasCashbookRecords = Boolean(
+    cashbook && (cashbook.entries.length > 0 || (expenseList?.expenses.length ?? 0) > 0)
+  );
+
+  const handleExportCashbookExcel = async () => {
+    if (!cashbook || !hasCashbookRecords) return;
     setBusyExport('excel');
     setPrintPageUrl(null);
     setActionError(null);
     try {
-      const filename = exportCashbookToExcel(cashbook, expenseList?.expenses ?? [], {
+      const filename = await exportCashbookToExcel(cashbook, expenseList?.expenses ?? [], {
         periodLabelBn,
       });
       setBannerMessage(`ক্যাশবুক Excel (.xlsx) ডাউনলোড হয়েছে: ${filename}`);
@@ -356,9 +360,9 @@ export function ReportsScreen() {
             variant="outline"
             size="md"
             isLoading={busyExport === 'excel'}
-            disabled={!cashbook || busyExport !== null}
+            disabled={!hasCashbookRecords || busyExport !== null}
             leftIcon={<Download className="h-4 w-4" />}
-            onClick={handleExportCashbookExcel}
+            onClick={() => void handleExportCashbookExcel()}
           >
             ক্যাশবুক Excel
           </AppButton>
@@ -366,7 +370,7 @@ export function ReportsScreen() {
             variant="outline"
             size="md"
             isLoading={busyExport === 'print'}
-            disabled={!cashbook || busyExport !== null}
+            disabled={!hasCashbookRecords || busyExport !== null}
             leftIcon={<Printer className="h-4 w-4" />}
             onClick={() => void handlePrintCashbookA4()}
           >
@@ -646,7 +650,7 @@ export function ReportsScreen() {
                     aria-label="খরচের খাত ফিল্টার"
                     value={expCategoryFilter}
                     onChange={(e) => setExpCategoryFilter(e.target.value)}
-                    className="w-full min-h-[48px] rounded-xl bg-white border border-[#CBD7D1] px-3.5 text-sm font-medium text-[#0F1F18] focus:outline-none focus:border-[#0B5D3B]"
+                    className="w-full min-h-[46px] rounded-xl bg-white border border-[#CBD7D1] px-3.5 text-sm font-medium text-[#0F1F18] focus:outline-none focus:border-[#0B5D3B]"
                   >
                     <option value="all">সকল খরচের খাত</option>
                     {EXPENSE_CATEGORY_OPTIONS.map((opt) => (
@@ -660,6 +664,16 @@ export function ReportsScreen() {
 
               {expensesQuery.isPending ? (
                 <LoadingState label="খরচের ভাউচার লোড হচ্ছে..." rows={4} />
+              ) : expensesQuery.isError ? (
+                <ErrorState
+                  title="খরচের তালিকা লোড করা যায়নি"
+                  description={
+                    expensesQuery.error instanceof Error
+                      ? expensesQuery.error.message
+                      : 'সার্ভারের সাথে সংযোগ বিচ্ছিন্ন হয়েছে।'
+                  }
+                  onRetry={() => void expensesQuery.refetch()}
+                />
               ) : !expenseList || expenseList.expenses.length === 0 ? (
                 <EmptyState
                   title="কোনো খরচের ভাউচার পাওয়া যায়নি"
@@ -741,7 +755,11 @@ export function ReportsScreen() {
                     <StatCard
                       label="নিট সংগৃহীত ফি"
                       value={formatBDT(overview.totalCollectedPaisa)}
-                      meta={`আদায়ের হার ${formatPercentBn(overview.collectionPercent)}`}
+                      meta={`আদায়ের হার ${
+                        overview.totalPayablePaisa === 0 && overview.totalCollectedPaisa === 0
+                          ? '—'
+                          : formatPercentBn(overview.collectionPercent)
+                      }`}
                       tone="success"
                     />
                     <StatCard
@@ -791,6 +809,16 @@ export function ReportsScreen() {
                     </AppCard>
                   )}
                 </>
+              ) : summaryQuery.isError ? (
+                <ErrorState
+                  title="ফি সংগ্রহ খতিয়ান লোড করা যায়নি"
+                  description={
+                    summaryQuery.error instanceof Error
+                      ? summaryQuery.error.message
+                      : 'সার্ভারের সাথে সংযোগ বিচ্ছিন্ন হয়েছে।'
+                  }
+                  onRetry={() => void summaryQuery.refetch()}
+                />
               ) : (
                 <LoadingState label="ফি খতিয়ান লোড হচ্ছে..." rows={3} />
               )}
@@ -854,7 +882,7 @@ export function ReportsScreen() {
                 id="exp-category-select"
                 value={expCategory}
                 onChange={(e) => setExpCategory(e.target.value as ExpenseCategoryKey)}
-                className="w-full min-h-[48px] rounded-xl bg-white border border-[#CBD7D1] px-3.5 text-sm font-medium text-[#0F1F18] focus:outline-none focus:border-[#0B5D3B]"
+                className="w-full min-h-[46px] rounded-xl bg-white border border-[#CBD7D1] px-3.5 text-sm font-medium text-[#0F1F18] focus:outline-none focus:border-[#0B5D3B]"
               >
                 {EXPENSE_CATEGORY_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>

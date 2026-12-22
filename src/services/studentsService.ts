@@ -102,10 +102,26 @@ export async function listStudents(role: UserRole | null | undefined): Promise<S
   assertPermission(role, 'students:view');
 
   if (!supabase) {
-    const res = await fetch('/api/students', {
-      method: 'GET',
-      headers: buildStudentApiHeaders(false),
-    });
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 15000);
+    let res: Response;
+    try {
+      res = await fetch('/api/students', {
+        method: 'GET',
+        headers: buildStudentApiHeaders(false),
+        signal: controller.signal,
+      });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        throw new Error('সার্ভার থেকে উত্তর আসতে দেরি হচ্ছে। আবার চেষ্টা করুন।');
+      }
+      throw new Error('সার্ভারের সাথে সংযোগ স্থাপন করা যায়নি। কিছুক্ষণ পর আবার চেষ্টা করুন।');
+    } finally {
+      window.clearTimeout(timer);
+    }
+    if (res.status >= 502 && res.status <= 504) {
+      throw new Error('সার্ভার সাময়িকভাবে ব্যস্ত (502)। অনুগ্রহ করে পুনরায় চেষ্টা করুন।');
+    }
     const data = await parseStudentApiResponse<{ students: StudentFeeConfig[] }>(
       res,
       'শিক্ষার্থী তালিকা লোড করা যায়নি।'

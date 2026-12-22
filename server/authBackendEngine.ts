@@ -85,12 +85,34 @@ interface SignedSessionPayload {
   exp: number;
 }
 
-function getSessionSigningSecret(): string {
+let warnedMissingSessionSecret = false;
+
+export function getBootstrappedAdminEmail(): string {
+  return (
+    process.env.BOOTSTRAPPED_ADMIN_EMAIL?.trim().toLowerCase() ||
+    process.env.ADMIN_EMAIL?.trim().toLowerCase() ||
+    ''
+  );
+}
+
+export function getSessionSigningSecret(): string {
   const explicit = process.env.SESSION_SECRET?.trim();
   if (explicit && explicit.length >= 16) return explicit;
   const adminPw = process.env.ADMIN_PASSWORD?.trim();
   if (adminPw && adminPw.length >= 6) {
+    if (!warnedMissingSessionSecret) {
+      warnedMissingSessionSecret = true;
+      console.warn(
+        '[mfm-auth] SESSION_SECRET is not set; deriving session signing key from ADMIN_PASSWORD. Set a 32+ char SESSION_SECRET in Vercel Environment Variables for best security.'
+      );
+    }
     return crypto.createHash('sha256').update(`mfm-session:${adminPw}`).digest('hex');
+  }
+  if (!warnedMissingSessionSecret) {
+    warnedMissingSessionSecret = true;
+    console.warn(
+      '[mfm-auth] SESSION_SECRET is missing or shorter than 16 chars; using an ephemeral per-instance secret. Password sessions will reset on cold start until SESSION_SECRET is configured.'
+    );
   }
   return EPHEMERAL_FALLBACK_SECRET;
 }
@@ -442,11 +464,14 @@ class AuthBackendStore {
       };
       this.users.push(user);
       this.persistUsers();
-    } else if (user.role !== params.role && normalizedEmail === 'mollabrothers157@gmail.com') {
-      user.role = 'admin';
-      user.isActive = true;
-      user.updatedAtIso = new Date().toISOString();
-      this.persistUsers();
+    } else {
+      const bootstrappedEmail = getBootstrappedAdminEmail();
+      if (bootstrappedEmail && user.role !== params.role && normalizedEmail === bootstrappedEmail) {
+        user.role = 'admin';
+        user.isActive = true;
+        user.updatedAtIso = new Date().toISOString();
+        this.persistUsers();
+      }
     }
 
     if (!user.isActive) {

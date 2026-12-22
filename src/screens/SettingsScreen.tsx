@@ -772,7 +772,9 @@ export function SettingsScreen() {
             subtitle={
               isSupabaseConfigured
                 ? 'অনুমোদিত ব্যবহারকারীদের তালিকা ও এক্সেস নিয়ন্ত্রণ'
-                : 'স্থায়ী অ্যাক্সেসের জন্য উপরের "জিমেইল আমন্ত্রণ যোগ করুন" ব্যবহার করুন; অথবা মোবাইল ও পাসওয়ার্ড সেট করুন'
+                : cloudAuthorized && isCloudAdmin
+                  ? 'স্থায়ী অ্যাক্সেসের জন্য উপরের "জিমেইল আমন্ত্রণ যোগ করুন" ব্যবহার করুন; অথবা মোবাইল ও পাসওয়ার্ড সেট করুন'
+                  : 'সহকর্মী বা হিসাবরক্ষককে মোবাইল নম্বর ও পাসওয়ার্ড দিয়ে এক্সেস দিন'
             }
             action={
               !isSupabaseConfigured ? (
@@ -850,21 +852,23 @@ export function SettingsScreen() {
                             পাসওয়ার্ড / তথ্য
                           </AppButton>
                         )}
-                        <AppButton
-                          type="button"
-                          variant={member.isActive ? 'ghost' : 'secondary'}
-                          size="md"
-                          disabled={updateUserMutation.isPending}
-                          onClick={() => {
-                            setTeamFeedback(null);
-                            updateUserMutation.mutate({
-                              userId: member.id,
-                              isActive: !member.isActive,
-                            });
-                          }}
-                        >
-                          {member.isActive ? 'বন্ধ করুন' : 'চালু করুন'}
-                        </AppButton>
+                        {!isSelf && (
+                          <AppButton
+                            type="button"
+                            variant={member.isActive ? 'ghost' : 'secondary'}
+                            size="md"
+                            disabled={updateUserMutation.isPending}
+                            onClick={() => {
+                              setTeamFeedback(null);
+                              updateUserMutation.mutate({
+                                userId: member.id,
+                                isActive: !member.isActive,
+                              });
+                            }}
+                          >
+                            {member.isActive ? 'বন্ধ করুন' : 'চালু করুন'}
+                          </AppButton>
+                        )}
                       </div>
                     }
                   />

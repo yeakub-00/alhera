@@ -127,10 +127,10 @@ export const AL_HERA_MADRASA_INFO = {
   nameEn: 'AL-HERA DAKHIL MADRASAH',
   nameBn: 'আল-হেরা দাখিল মাদ্রাসা',
   taglineBn: 'আল-হেরা দাখিল মাদ্রাসা · প্লে থেকে ১০ম শ্রেণি (দাখিল)',
-  addressBn: 'কোন্ডলবাগ (ঘোষবাগ), জিরাবো, আশুলিয়া, সাভার, ঢাকা।',
+  addressBn: 'কোন্ডলবাগ (ঘোষবাগ), জিরাবো, আশুলিয়া, সাভার, ঢাকা',
   phoneBn: '০১৯৯১২৯৯১৬৩, ০১৯৯০৮৭১৫২১',
   email: 'alhera.madrasah@gmail.com',
-  footerNoteBn: 'বিঃদ্রঃ অনুগ্রহ করে রসিদটি সংরক্ষণ করুন (NB. Please save the receipt)',
+  footerNoteBn: 'বিঃদ্রঃ অনুগ্রহ করে রসিদটি সংরক্ষণ করুন',
 } as const;
 
 export function deriveRollNumberFromCode(studentCode: string): string {

@@ -17,7 +17,6 @@ import {
   ErrorState,
   ListRow,
   LoadingState,
-  SectionHeader,
   SegmentedControl,
   StatCard,
   StatusText,
@@ -272,14 +271,11 @@ export function StudentsScreen({ onOpenStudentFeeHistory }: StudentsScreenProps 
     <div className="space-y-5">
       {/* Header & Admin Actions */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <SectionHeader
-          title="শিক্ষার্থী ব্যবস্থাপনা"
-          subtitle={
-            canManage
-              ? 'নিবন্ধন, শ্রেণিভিত্তিক তালিকা ও Excel/CSV আমদানি'
-              : 'শিক্ষার্থী তালিকা ও বিস্তারিত তথ্য'
-          }
-        />
+        <p className="text-sm text-[#666E69]">
+          {canManage
+            ? 'নিবন্ধন, শ্রেণিভিত্তিক তালিকা ও Excel/CSV আমদানি'
+            : 'শিক্ষার্থী তালিকা ও বিস্তারিত তথ্য'}
+        </p>
 
         {canManage && (
           <div className="flex items-center gap-2.5 shrink-0">
@@ -364,7 +360,7 @@ export function StudentsScreen({ onOpenStudentFeeHistory }: StudentsScreenProps 
               aria-label="শ্রেণি অনুযায়ী ফিল্টার"
               value={classFilter}
               onChange={(e) => setClassFilter(e.target.value)}
-              className="w-full min-h-[48px] rounded-xl bg-white border border-[#CBD7D1] px-3.5 text-sm font-medium text-[#0F1F18] focus:outline-none focus:border-[#0B5D3B] focus:ring-2 focus:ring-[#0B5D3B]/15"
+              className="w-full min-h-[46px] rounded-[10px] bg-white border border-[#CFD4D1] text-sm font-medium text-[#161D19]"
             >
               <option value="all">সকল শ্রেণি / বিভাগ</option>
               {availableClasses.map((cls) => (

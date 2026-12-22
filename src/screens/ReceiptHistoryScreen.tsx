@@ -237,15 +237,6 @@ export function ReceiptHistoryScreen({
               মাদ্রাসার তথ্য
             </AppButton>
           )}
-          {onNavigateToCollect && (
-            <AppButton
-              variant="primary"
-              leftIcon={<Receipt className="h-4 w-4" />}
-              onClick={onNavigateToCollect}
-            >
-              নতুন ফি আদায়
-            </AppButton>
-          )}
         </div>
       </div>
 
@@ -259,7 +250,7 @@ export function ReceiptHistoryScreen({
                 {data.institution.madrasaNameBn}
               </p>
               <p className="text-xs text-[#666E69] truncate">
-                {data.institution.addressBn} · ফোন: {data.institution.phoneBn}
+                {data.institution.addressBn.replace(/[।.]+\s*$/, '')} · ফোন: {data.institution.phoneBn}
               </p>
             </div>
           </div>

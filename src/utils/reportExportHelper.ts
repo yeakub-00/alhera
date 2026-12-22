@@ -1,4 +1,3 @@
-import * as XLSX from 'xlsx';
 import { getAccessToken } from '../auth/tokenMemory';
 import { AL_HERA_MADRASA_INFO } from '../constants/feeParticulars';
 import type { CashbookReportResponse, ExpenseRecord } from '../types/expenses';
@@ -117,7 +116,12 @@ export async function fetchReportPrintSnapshot(
   if (local) return local;
   if (!key) return null;
   try {
-    const res = await fetch(`/api/print-snapshots/${encodeURIComponent(key)}`);
+    const token = getAccessToken();
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetch(`/api/print-snapshots/${encodeURIComponent(key)}`, {
+      headers,
+    });
     if (!res.ok) return null;
     const parsed = (await res.json()) as { titleBn?: string; html?: string };
     if (!parsed?.html) return null;
@@ -262,14 +266,15 @@ export async function printReportHtmlDocument(
 
 // ==================== DUE LIST EXCEL & A4 PRINT ====================
 
-export function exportDueListToExcel(
+export async function exportDueListToExcel(
   items: readonly ArrearInvoiceItem[],
   meta: {
     classNameBn: string;
     billingMonth: string;
     totalOutstandingPaisa: number;
   }
-): string {
+): Promise<string> {
+  const XLSX = await import('xlsx');
   const rows = items.map((item, idx) => ({
     'ক্রম': idx + 1,
     'শিক্ষার্থী আইডি': item.studentCode,
@@ -489,13 +494,14 @@ export async function printDueListA4(
 
 // ==================== CASHBOOK EXCEL & A4 PRINT ====================
 
-export function exportCashbookToExcel(
+export async function exportCashbookToExcel(
   report: CashbookReportResponse,
   expenses: readonly ExpenseRecord[],
   meta: {
     periodLabelBn: string;
   }
-): string {
+): Promise<string> {
+  const XLSX = await import('xlsx');
   const summaryRows = [
     { 'বিবরণ': 'সময়কাল', 'মান / পরিমাণ': meta.periodLabelBn },
     { 'বিবরণ': 'মোট ফি আদায় (আয়)', 'মান / পরিমাণ': paisaToTakaNumber(report.totalIncomePaisa) },

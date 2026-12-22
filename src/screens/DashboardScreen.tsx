@@ -107,7 +107,9 @@ export function DashboardScreen({ onNavigate }: DashboardScreenProps) {
                 </p>
                 <p className="mt-2.5 text-sm text-[#D1FAE5]/95 tabular-nums-bn">
                   মোট প্রাপ্য {formatBDT(data.totalPayablePaisa)} · আদায়ের হার{' '}
-                  {formatPercentBn(data.collectionPercent)}
+                  {data.totalPayablePaisa === 0 && data.totalCollectedPaisa === 0
+                    ? '—'
+                    : formatPercentBn(data.collectionPercent)}
                 </p>
               </div>
 

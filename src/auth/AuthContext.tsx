@@ -10,7 +10,7 @@ import {
 } from 'react';
 import { onIdTokenChanged } from 'firebase/auth';
 import { auth, signInWithGooglePopup, signOutFirebase } from '../lib/firebase';
-import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { supabase } from '../lib/supabase';
 import {
   fetchCurrentUserOnServer,
   loginWithGoogleTokenOnServer,
@@ -364,7 +364,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAuthError(null);
 
     if (!supabase) {
-      return;
+      throw new Error(
+        'পাসওয়ার্ড ভুলে গেলে প্রধান অ্যাডমিনকে জানান অথবা গুগল অ্যাকাউন্ট দিয়ে লগইন করে সেটিংস থেকে নতুন পাসওয়ার্ড সেট করুন।'
+      );
     }
 
     const redirectTo = `${window.location.origin}/`;
@@ -419,7 +421,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       profile,
       isLoading,
       isRecoveryMode,
-      isPreviewAuthMode: !isSupabaseConfigured,
+      isPreviewAuthMode: false,
       authError,
       signInWithPassword,
       signInWithGoogle,

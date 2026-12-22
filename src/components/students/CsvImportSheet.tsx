@@ -88,10 +88,11 @@ export function CsvImportSheet({
     }, 3000);
   };
 
-  const handleDownloadExcelTemplate = () => {
+  const handleDownloadExcelTemplate = async () => {
     setFileError(null);
     try {
-      triggerDownload(buildSampleStudentsExcelBlob(), 'al_hera_students_template.xlsx');
+      const blob = await buildSampleStudentsExcelBlob();
+      triggerDownload(blob, 'al_hera_students_template.xlsx');
     } catch {
       setFileError('নমুনা Excel ফাইল তৈরি করা যায়নি।');
     }
@@ -196,7 +197,7 @@ export function CsvImportSheet({
             <AppButton
               variant="outline"
               leftIcon={<Download className="h-4 w-4" />}
-              onClick={handleDownloadExcelTemplate}
+              onClick={() => void handleDownloadExcelTemplate()}
             >
               নমুনা Excel (.xlsx)
             </AppButton>
