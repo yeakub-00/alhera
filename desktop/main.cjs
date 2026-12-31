@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, dialog, shell } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -9,6 +9,46 @@ let mainWindow = null;
 let serverHandle = null;
 let isManualUpdateCheck = false;
 let updaterInitialized = false;
+let ipcRegistered = false;
+let updateCheckInterval = null;
+let updaterState = { status: 'idle', version: null, percent: 0, error: null };
+
+function broadcastUpdaterState(nextPatch) {
+  updaterState = { ...updaterState, ...nextPatch };
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('mfm-updater:state', updaterState);
+  }
+}
+
+function registerUpdaterIpc() {
+  if (ipcRegistered) return;
+  ipcRegistered = true;
+
+  ipcMain.handle('mfm-updater:get-state', () => updaterState);
+  ipcMain.handle('mfm-updater:check', () => {
+    triggerUpdateCheck(true);
+    return updaterState;
+  });
+  ipcMain.handle('mfm-updater:download-and-install', async () => {
+    if (!app.isPackaged) return updaterState;
+    broadcastUpdaterState({ status: 'downloading', percent: 0, error: null });
+    try {
+      await autoUpdater.downloadUpdate();
+    } catch (err) {
+      broadcastUpdaterState({
+        status: 'error',
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return updaterState;
+  });
+  ipcMain.handle('mfm-updater:dismiss', () => {
+    if (updaterState.status === 'available' || updaterState.status === 'error') {
+      broadcastUpdaterState({ status: 'idle', error: null });
+    }
+    return updaterState;
+  });
+}
 
 function getConfigPath() {
   return path.join(app.getPath('userData'), 'desktop-config.json');
@@ -96,32 +136,17 @@ function setupAutoUpdater() {
   autoUpdater.logger = console;
 
   autoUpdater.on('update-available', (info) => {
-    const manual = isManualUpdateCheck;
     isManualUpdateCheck = false;
-    if (!mainWindow) return;
-    void dialog
-      .showMessageBox(mainWindow, {
-        type: 'info',
-        title: 'নতুন আপডেট এসেছে!',
-        message: `মাদ্রাসা ফি ম্যানেজারের নতুন ভার্সন (${info.version}) পাওয়া গেছে।`,
-        detail:
-          'আপনি কি এখনই আপডেটটি ডাউনলোড করতে চান? আপনার সব ডেটা (MadrasaData) সম্পূর্ণ অক্ষত থাকবে।',
-        buttons: ['এখনই ডাউনলোড করুন', 'পরে করব'],
-        defaultId: 0,
-        cancelId: 1,
-      })
-      .then((res) => {
-        if (res.response === 0) {
-          void autoUpdater.downloadUpdate().catch((err) => {
-            if (manual && mainWindow) {
-              dialog.showErrorBox('ডাউনলোড ব্যর্থ', err instanceof Error ? err.message : String(err));
-            }
-          });
-        }
-      });
+    broadcastUpdaterState({
+      status: 'available',
+      version: info.version || null,
+      percent: 0,
+      error: null,
+    });
   });
 
   autoUpdater.on('update-not-available', () => {
+    broadcastUpdaterState({ status: 'idle', percent: 0, error: null });
     if (isManualUpdateCheck && mainWindow) {
       isManualUpdateCheck = false;
       void dialog.showMessageBox(mainWindow, {
@@ -133,39 +158,43 @@ function setupAutoUpdater() {
   });
 
   autoUpdater.on('download-progress', (progress) => {
-    if (!mainWindow) return;
-    const pct = Math.round(progress.percent || 0);
-    mainWindow.setTitle(`মাদ্রাসা ফি ম্যানেজার — আপডেট ডাউনলোড হচ্ছে (${pct}%)`);
+    const pct = Math.max(0, Math.min(100, Math.round(progress.percent || 0)));
+    broadcastUpdaterState({ status: 'downloading', percent: pct, error: null });
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setTitle(`মাদ্রাসা ফি ম্যানেজার — আপডেট ডাউনলোড হচ্ছে (${pct}%)`);
+    }
   });
 
   autoUpdater.on('update-downloaded', (info) => {
-    if (!mainWindow) return;
-    mainWindow.setTitle('মাদ্রাসা ফি ম্যানেজার (অফলাইন ডেস্কটপ)');
-    void dialog
-      .showMessageBox(mainWindow, {
-        type: 'info',
-        title: 'আপডেট প্রস্তুত',
-        message: `নতুন ভার্সন (${info.version}) ডাউনলোড সম্পন্ন হয়েছে!`,
-        detail: 'অ্যাপটি বন্ধ করে এখনই নতুন ভার্সন ইনস্টল ও চালু করবেন?',
-        buttons: ['এখনই ইনস্টল ও রিস্টার্ট করুন', 'পরে'],
-        defaultId: 0,
-        cancelId: 1,
-      })
-      .then((res) => {
-        if (res.response === 0) {
-          autoUpdater.quitAndInstall(false, true);
-        }
-      });
+    broadcastUpdaterState({
+      status: 'installing',
+      version: info.version || updaterState.version,
+      percent: 100,
+      error: null,
+    });
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setTitle('মাদ্রাসা ফি ম্যানেজার — আপডেট ইনস্টল হচ্ছে...');
+    }
+    // True one-click silent install & auto-relaunch (NO Next > Next > wizard!)
+    setTimeout(() => {
+      autoUpdater.quitAndInstall(true, true);
+    }, 900);
   });
 
   autoUpdater.on('error', (err) => {
-    if (mainWindow) {
+    if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.setTitle('মাদ্রাসা ফি ম্যানেজার (অফলাইন ডেস্কটপ)');
+    }
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const is404OrPrivate = rawMsg.includes('404') || rawMsg.includes('authentication token');
+    if (updaterState.status === 'downloading') {
+      broadcastUpdaterState({
+        status: 'error',
+        error: 'ডাউনলোড ব্যর্থ হয়েছে। ইন্টারনেট সংযোগ যাচাই করে আবার চেষ্টা করুন।',
+      });
     }
     if (isManualUpdateCheck && mainWindow) {
       isManualUpdateCheck = false;
-      const rawMsg = err instanceof Error ? err.message : String(err);
-      const is404OrPrivate = rawMsg.includes('404') || rawMsg.includes('authentication token');
       void dialog.showMessageBox(mainWindow, {
         type: 'info',
         title: 'আপডেট চেক',
@@ -178,6 +207,10 @@ function setupAutoUpdater() {
       });
     }
   });
+
+  // Automatically check every 30 minutes while the app stays open
+  if (updateCheckInterval) clearInterval(updateCheckInterval);
+  updateCheckInterval = setInterval(() => triggerUpdateCheck(false), 30 * 60 * 1000);
 }
 
 function triggerUpdateCheck(manual) {
@@ -301,6 +334,9 @@ async function createWindow() {
 
   const serverUrl = await startEmbeddedServer(cfg);
   const iconPath = path.join(app.getAppPath(), 'dist', 'assets', 'al-hera-logo.png');
+  const preloadPath = path.join(app.getAppPath(), 'dist-server', 'preload.cjs');
+
+  registerUpdaterIpc();
 
   mainWindow = new BrowserWindow({
     width: 1280,
@@ -311,6 +347,7 @@ async function createWindow() {
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
     backgroundColor: '#F6F7F6',
     webPreferences: {
+      preload: fs.existsSync(preloadPath) ? preloadPath : undefined,
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,

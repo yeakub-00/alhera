@@ -30,7 +30,7 @@ const require = __mfmCreateRequire(import.meta.url);`,
   logLevel: 'info',
 });
 
-console.log('3/3 Bundling Electron main process + electron-updater (esbuild)...');
+console.log('3/3 Bundling Electron main + preload + electron-updater (esbuild)...');
 await esbuild.build({
   entryPoints: [path.join(rootDir, 'desktop', 'main.cjs')],
   bundle: true,
@@ -43,4 +43,16 @@ await esbuild.build({
   logLevel: 'info',
 });
 
-console.log('Done! Frontend dist/, backend dist-server/server.mjs, and main dist-server/main.cjs are ready.');
+await esbuild.build({
+  entryPoints: [path.join(rootDir, 'desktop', 'preload.cjs')],
+  bundle: true,
+  platform: 'node',
+  format: 'cjs',
+  target: 'node20',
+  outfile: path.join(rootDir, 'dist-server', 'preload.cjs'),
+  external: ['electron'],
+  sourcemap: false,
+  logLevel: 'info',
+});
+
+console.log('Done! Frontend dist/, server.mjs, main.cjs, and preload.cjs are ready.');

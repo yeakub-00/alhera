@@ -6,6 +6,7 @@ import { FirebaseSyncProvider } from './auth/FirebaseSyncContext';
 import { canAccessRoute, hasPermission } from './auth/permissions';
 import { ProtectedRoute } from './auth/ProtectedRoute';
 import { AppButton, LoadingState } from './components/ui';
+import { DesktopUpdateBanner } from './components/ui/DesktopUpdateBanner';
 import { FirebaseErrorBoundary } from './components/ui/FirebaseErrorBoundary';
 import { AppShell } from './navigation/AppShell';
 import { queryClient } from './services/queryClient';
@@ -295,6 +296,7 @@ export default function App() {
       <QueryClientProvider client={queryClient}>
         <AuthProvider>
           <FirebaseSyncProvider>
+            <DesktopUpdateBanner />
             <AuthenticatedWorkspace />
           </FirebaseSyncProvider>
         </AuthProvider>
