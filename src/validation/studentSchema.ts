@@ -56,14 +56,17 @@ export const studentFormSchema = z.object({
   fatherNameBn: z
     .string()
     .trim()
-    .min(2, 'পিতার নাম কমপক্ষে ২ অক্ষরের হতে হবে')
-    .max(120, 'পিতার নাম সর্বোচ্চ ১২০ অক্ষরের হতে পারবে'),
+    .max(120, 'পিতার নাম সর্বোচ্চ ১২০ অক্ষরের হতে পারবে')
+    .optional()
+    .default(''),
   guardianPhone: z
     .string()
     .trim()
-    .transform((raw) => normalizeBdMobileNumber(raw))
-    .refine((val) => /^01[3-9]\d{8}$/.test(val), {
-      message: 'পিতা বা মাতার সঠিক ১১ ডিজিটের মোবাইল নম্বর দিন (যেমন: ০১৭XXXXXXXX)',
+    .optional()
+    .default('')
+    .transform((raw) => normalizeBdMobileNumber(raw ?? ''))
+    .refine((val) => val === '' || /^01[3-9]\d{8}$/.test(val), {
+      message: 'পিতা বা মাতার সঠিক ১১ ডিজিটের মোবাইল নম্বর দিন (অথবা ফাঁকা রাখুন)',
     }),
   classNameBn: z
     .string()
@@ -108,9 +111,11 @@ export const bulkStudentRowSchema = z.object({
   guardianPhone: z
     .string()
     .trim()
-    .transform((raw) => normalizeBdMobileNumber(raw))
-    .refine((val) => /^01[3-9]\d{8}$/.test(val), {
-      message: 'সঠিক ১১ ডিজিটের মোবাইল নম্বর দিন (যেমন: ০১৭XXXXXXXX)',
+    .optional()
+    .default('')
+    .transform((raw) => normalizeBdMobileNumber(raw ?? ''))
+    .refine((val) => val === '' || /^01[3-9]\d{8}$/.test(val), {
+      message: 'সঠিক ১১ ডিজিটের মোবাইল নম্বর দিন (অথবা ফাঁকা রাখুন)',
     }),
   classNameBn: z
     .string()

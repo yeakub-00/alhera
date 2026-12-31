@@ -1458,9 +1458,9 @@ export function createExpressApp() {
       res.status(400).json({ error: 'আমদানির জন্য বৈধ শিক্ষার্থীর তালিকা প্রদান করুন।' });
       return;
     }
-    const created = studentsBackendStore.bulkImport(parsed.data.students);
+    const result = studentsBackendStore.bulkImportWithStats(parsed.data.students);
     await commitDurableWrite(res, () => {
-      res.status(201).json({ students: created });
+      res.status(201).json(result);
     });
   });
 
@@ -1721,6 +1721,157 @@ export function createExpressApp() {
     } catch {
       res.status(500).json({ error: 'প্রিন্ট তথ্য লোড করা যায়নি।' });
     }
+  });
+
+  // --- 1-Click Class-wise Unpaid Students Report ("কে বেতন দেয়নি?") ---
+  app.get('/api/reports/unpaid-students', requireActiveRole, (req, res) => {
+    const now = new Date();
+    const defaultYm = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const rawMonth = typeof req.query.month === 'string' ? req.query.month.trim() : defaultYm;
+    const monthYm = yearMonthRegex.test(rawMonth) ? rawMonth : defaultYm;
+    const filterClass = typeof req.query.className === 'string' ? req.query.className.trim() : '';
+
+    const monthNamesBn = [
+      'জানুয়ারি', 'ফেব্রুয়ারি', 'মার্চ', 'এপ্রিল', 'মে', 'জুন',
+      'জুলাই', 'আগস্ট', 'সেপ্টেম্বর', 'অক্টোবর', 'নভেম্বর', 'ডিসেম্বর',
+    ];
+    const [yrStr, moStr] = monthYm.split('-');
+    const moIdx = Math.max(0, Math.min(11, Number(moStr) - 1));
+    const bnYear = String(yrStr).replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[Number(d)] ?? d);
+    const monthLabelBn = `${monthNamesBn[moIdx]} ${bnYear}`;
+
+    const activeStudents = studentsBackendStore
+      .listStudents()
+      .filter((s) => !s.isArchived && s.status !== 'inactive');
+
+    const monthInvoices = invoiceBackendStore
+      .listInvoices()
+      .filter((inv) => inv.billingMonth.startsWith(monthYm));
+    const invoiceByStudent = new Map<string, (typeof monthInvoices)[number]>();
+    for (const inv of monthInvoices) {
+      invoiceByStudent.set(inv.studentId, inv);
+    }
+
+    const allReceipts = receiptBackendStore.getAllReceipts();
+    const paidStudentIdsViaReceipt = new Set<string>();
+    for (const rcpt of allReceipts) {
+      const coversBillingMonth =
+        Array.isArray(rcpt.billingMonths) &&
+        rcpt.billingMonths.some((bm) => String(bm).startsWith(monthYm));
+      const coversLabel =
+        Boolean(rcpt.tuitionMonthLabelBn) &&
+        String(rcpt.tuitionMonthLabelBn).includes(monthNamesBn[moIdx] ?? '') &&
+        (String(rcpt.tuitionMonthLabelBn).includes(bnYear) ||
+          String(rcpt.tuitionMonthLabelBn).includes(yrStr ?? ''));
+      const paidThisMonthWithoutInvoice =
+        !invoiceByStudent.has(rcpt.studentId) &&
+        String(rcpt.paymentDateIso || '').startsWith(monthYm);
+
+      if (coversBillingMonth || coversLabel || paidThisMonthWithoutInvoice) {
+        paidStudentIdsViaReceipt.add(rcpt.studentId);
+      }
+    }
+
+    const classStatsMap = new Map<
+      string,
+      { classNameBn: string; totalStudents: number; paidCount: number; unpaidCount: number }
+    >();
+
+    const unpaidList: Array<{
+      id: string;
+      studentCode: string;
+      fullNameBn: string;
+      fatherNameBn: string;
+      guardianPhone: string;
+      classNameBn: string;
+      sectionNameBn: string;
+      duePaisa: number;
+    }> = [];
+
+    for (const st of activeStudents) {
+      const cls = st.classNameBn || 'অনির্ধারিত';
+      const entry = classStatsMap.get(cls) ?? {
+        classNameBn: cls,
+        totalStudents: 0,
+        paidCount: 0,
+        unpaidCount: 0,
+      };
+      entry.totalStudents += 1;
+
+      const inv = invoiceByStudent.get(st.id);
+      let isPaid = false;
+      let duePaisa = 0;
+
+      if (inv) {
+        const bal = invoiceBackendStore.computeInvoiceBalance(
+          inv,
+          paymentBackendStore.getAllocatedTotalForInvoice(inv.id)
+        );
+        if (bal.isFullyWaived || bal.outstandingBalancePaisa <= 0) {
+          isPaid = true;
+        } else {
+          duePaisa = bal.outstandingBalancePaisa;
+        }
+      } else if (paidStudentIdsViaReceipt.has(st.id)) {
+        isPaid = true;
+      } else {
+        const resolved = feeBackendStore.resolveStudentFee(
+          {
+            id: st.id,
+            studentCode: st.studentCode,
+            fullNameBn: st.fullNameBn,
+            fatherNameBn: st.fatherNameBn,
+            guardianPhone: st.guardianPhone,
+            classNameBn: st.classNameBn,
+            isActive: st.isActive,
+            isArchived: st.isArchived,
+            customMonthlyFeePaisa: st.customMonthlyFeePaisa,
+          },
+          monthYm
+        );
+        duePaisa = Math.max(0, resolved.effectiveNetFeePaisa || st.customMonthlyFeePaisa || 0);
+        if (resolved.feeMode === 'full_waiver' || duePaisa === 0 && st.waiverPaisa > 0) {
+          isPaid = true;
+        }
+      }
+
+      if (isPaid) {
+        entry.paidCount += 1;
+      } else {
+        entry.unpaidCount += 1;
+        if (!filterClass || cls === filterClass) {
+          unpaidList.push({
+            id: st.id,
+            studentCode: st.studentCode,
+            fullNameBn: st.fullNameBn,
+            fatherNameBn: st.fatherNameBn || '',
+            guardianPhone: st.guardianPhone || '',
+            classNameBn: cls,
+            sectionNameBn: st.sectionNameBn || '',
+            duePaisa,
+          });
+        }
+      }
+
+      classStatsMap.set(cls, entry);
+    }
+
+    const classes = Array.from(classStatsMap.values());
+    unpaidList.sort(
+      (a, b) =>
+        a.classNameBn.localeCompare(b.classNameBn, 'bn') ||
+        a.fullNameBn.localeCompare(b.fullNameBn, 'bn')
+    );
+
+    res.json({
+      month: monthYm,
+      monthLabelBn,
+      totalStudents: activeStudents.length,
+      totalPaid: activeStudents.length - classes.reduce((s, c) => s + c.unpaidCount, 0),
+      totalUnpaid: classes.reduce((s, c) => s + c.unpaidCount, 0),
+      classes,
+      unpaidStudents: unpaidList,
+    });
   });
 
   // --- Offline Syncthing Folder Sync, First-Run Setup & 1-Click Backup APIs ---

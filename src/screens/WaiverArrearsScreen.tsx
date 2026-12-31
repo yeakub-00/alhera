@@ -4,6 +4,7 @@ import {
   AlertCircle,
   BadgePercent,
   CheckCircle2,
+  ClipboardList,
   Clock,
   Download,
   ExternalLink,
@@ -19,6 +20,7 @@ import { useAuth } from '../auth/AuthContext';
 import { useFirebaseSync } from '../auth/FirebaseSyncContext';
 import { hasPermission } from '../auth/permissions';
 import { WaiverDecisionSheet, WaiverRequestSheet } from '../components/waivers';
+import { UnpaidStudentsSheet } from '../components/students/UnpaidStudentsSheet';
 import {
   AppButton,
   AppCard,
@@ -106,6 +108,7 @@ export function WaiverArrearsScreen({
   const [waiverStatusFilter, setWaiverStatusFilter] = useState<'all' | WaiverApprovalStatus>('all');
   const [waiverClassFilter, setWaiverClassFilter] = useState('all');
   const [requestOpen, setRequestOpen] = useState(false);
+  const [unpaidOpen, setUnpaidOpen] = useState(false);
   const [decidingWaiver, setDecidingWaiver] = useState<FeeWaiverRecord | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [bannerMessage, setBannerMessage] = useState<string | null>(null);
@@ -257,18 +260,28 @@ export function WaiverArrearsScreen({
           অনুমোদিত মওকুফ, ছাড়ের প্রতিবেদন ও বকেয়া তালিকা
         </p>
 
-        {canRequestWaiver && (
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <AppButton
+            variant="secondary"
             size="md"
-            leftIcon={<Plus className="h-4 w-4" />}
-            onClick={() => {
-              setActionError(null);
-              setRequestOpen(true);
-            }}
+            leftIcon={<ClipboardList className="h-4 w-4" />}
+            onClick={() => setUnpaidOpen(true)}
           >
-            নতুন ফি ছাড়
+            কে বেতন দেয়নি?
           </AppButton>
-        )}
+          {canRequestWaiver && (
+            <AppButton
+              size="md"
+              leftIcon={<Plus className="h-4 w-4" />}
+              onClick={() => {
+                setActionError(null);
+                setRequestOpen(true);
+              }}
+            >
+              নতুন ফি ছাড়
+            </AppButton>
+          )}
+        </div>
       </div>
 
       {bannerMessage && (
@@ -752,6 +765,8 @@ export function WaiverArrearsScreen({
         onClose={() => setDecidingWaiver(null)}
         onDecide={(payload) => decideMutation.mutate(payload)}
       />
+
+      <UnpaidStudentsSheet open={unpaidOpen} onClose={() => setUnpaidOpen(false)} />
     </div>
   );
 }

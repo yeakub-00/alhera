@@ -8,7 +8,8 @@ import {
   buildSampleStudentsExcelBlob,
   MAX_CSV_FILE_BYTES,
   parseAndValidateSpreadsheetFile,
-  validateStudentMatrix,
+  validateStudentSheets,
+  type SpreadsheetSheetMatrix,
 } from '../../utils/studentCsv';
 import { MADRASA_CLASSES } from '../../validation/studentSchema';
 
@@ -42,17 +43,17 @@ export function CsvImportSheet({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedFileName, setSelectedFileName] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
-  const [rawMatrix, setRawMatrix] = useState<string[][] | null>(null);
+  const [rawSheets, setRawSheets] = useState<SpreadsheetSheetMatrix[] | null>(null);
   const [defaultClassNameBn, setDefaultClassNameBn] = useState<string>(MADRASA_CLASSES[0]);
   const [defaultMonthlyFeeBdt, setDefaultMonthlyFeeBdt] = useState<string>('500');
 
   const summary = useMemo(() => {
-    if (!rawMatrix) return null;
-    return validateStudentMatrix(rawMatrix, {
+    if (!rawSheets) return null;
+    return validateStudentSheets(rawSheets, {
       defaultClassNameBn,
       defaultMonthlyFeeBdt,
     });
-  }, [rawMatrix, defaultClassNameBn, defaultMonthlyFeeBdt]);
+  }, [rawSheets, defaultClassNameBn, defaultMonthlyFeeBdt]);
 
   useEffect(() => {
     if (!open) return;
@@ -62,7 +63,7 @@ export function CsvImportSheet({
   const resetState = () => {
     setSelectedFileName(null);
     setFileError(null);
-    setRawMatrix(null);
+    setRawSheets(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
@@ -114,7 +115,7 @@ export function CsvImportSheet({
   const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     setFileError(null);
-    setRawMatrix(null);
+    setRawSheets(null);
 
     if (!file) return;
 
@@ -130,11 +131,11 @@ export function CsvImportSheet({
 
     setSelectedFileName(file.name);
     try {
-      const { matrix } = await parseAndValidateSpreadsheetFile(file, {
+      const { sheets } = await parseAndValidateSpreadsheetFile(file, {
         defaultClassNameBn,
         defaultMonthlyFeeBdt,
       });
-      setRawMatrix(matrix);
+      setRawSheets(sheets);
     } catch {
       setFileError(
         'ফাইলটি পড়া যায়নি। অনুগ্রহ করে সঠিক Excel (.xlsx/.xls) অথবা UTF-8 CSV ফাইল দিন।'
@@ -162,8 +163,8 @@ export function CsvImportSheet({
     <BottomSheet
       open={open}
       onClose={handleClose}
-      title="Excel বা CSV থেকে একসাথে যোগ করুন"
-      subtitle="শুধু নাম, পিতার নাম, মোবাইল নম্বর ও মাসিক বেতন দিলেই সব শিক্ষার্থী যুক্ত হবে"
+      title="Excel বা CSV থেকে একসাথে যোগ / আপডেট করুন"
+      subtitle="শুধু নাম থাকলেই হবে! পিতার নাম বা মোবাইল নম্বর না থাকলেও আপলোড হবে, আর পরে নতুন ফাইল দিলে অটোমেটিক আপডেট হয়ে যাবে"
       footer={
         <div className="grid grid-cols-2 gap-3">
           <AppButton variant="outline" fullWidth onClick={handleClose} disabled={isImporting}>
@@ -190,7 +191,7 @@ export function CsvImportSheet({
               ১. নমুনা Excel বা CSV ফাইল ডাউনলোড (ঐচ্ছিক)
             </p>
             <p className="mt-0.5 text-xs text-[#44594F]">
-              আপনার নিজের Excel বা CSV ফাইলে শুধু নাম ও মোবাইল নম্বর থাকলেও সরাসরি আপলোড করতে পারবেন।
+              শুধু <b>শিক্ষার্থীর নাম</b> থাকলেই আপলোড হবে। ফাইলে <b>শ্রেণি</b> কলাম বা একাধিক শিট (যেমন: প্লে, ১ম শ্রেণি) থাকলে অটোমেটিক শ্রেণি অনুযায়ী বসে যাবে! পরে পিতার নাম/মোবাইল নম্বরসহ নতুন ফাইল দিলে আগের নামগুলো আপডেট হবে (ডুপ্লিকেট হবে না)।
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -316,25 +317,38 @@ export function CsvImportSheet({
             </div>
 
             {summary.validRows.length > 0 && (
-              <AppCard className="p-3.5 space-y-2">
+              <AppCard className="p-3.5 space-y-2.5">
                 <div className="flex items-center gap-2 text-xs font-bold text-[#0E7A4A]">
                   <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>
-                    আমদানির জন্য প্রস্তুত ({toBengaliDigits(Math.min(5, summary.validRows.length))} জন প্রিভিউ)
+                    আমদানি / আপডেটের জন্য প্রস্তুত ({toBengaliDigits(summary.validRows.length)} জন)
                   </span>
                 </div>
+                {Object.keys(summary.classCounts).length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {Object.entries(summary.classCounts).map(([cls, count]) => (
+                      <span
+                        key={cls}
+                        className="inline-flex items-center rounded-full bg-[#ECFDF5] border border-[#A7F3D0] px-2.5 py-0.5 text-[11px] font-semibold text-[#065F46] tabular-nums-bn"
+                      >
+                        {cls}: {toBengaliDigits(count)} জন
+                      </span>
+                    ))}
+                  </div>
+                )}
                 <div className="divide-y divide-[#EDF2EF] text-xs">
-                  {summary.validRows.slice(0, 5).map((row) => (
-                    <div key={row.rowNumber} className="py-1.5 flex items-center justify-between gap-2">
+                  {summary.validRows.slice(0, 6).map((row, idx) => (
+                    <div key={`${row.rowNumber}-${idx}`} className="py-1.5 flex items-center justify-between gap-2">
                       <div className="min-w-0">
                         <p className="font-semibold text-[#0F1F18] truncate">{row.rawName}</p>
                         <p className="text-[#687C72] truncate">
-                          পিতা: {row.rawFatherName} · {row.rawClass}
+                          {row.rawClass}
+                          {row.rawFatherName ? ` · পিতা: ${row.rawFatherName}` : ''}
                         </p>
                       </div>
                       <div className="text-right shrink-0 tabular-nums-bn">
                         <p className="font-semibold text-[#0F1F18]">
-                          {toBengaliDigits(row.rawPhone)}
+                          {row.rawPhone ? toBengaliDigits(row.rawPhone) : 'নম্বর নেই'}
                         </p>
                         <p className="text-[#0B5D3B]">
                           ৳ {toBengaliDigits(row.rawMonthlyFee)}/মাস

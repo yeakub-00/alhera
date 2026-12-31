@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, Search, Upload, UserPlus, Users } from 'lucide-react';
+import { CheckCircle2, ClipboardList, Search, Upload, UserPlus, Users } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { useFirebaseSync } from '../auth/FirebaseSyncContext';
 import { hasPermission } from '../auth/permissions';
@@ -9,6 +9,7 @@ import {
   StudentDetailSheet,
   StudentFormSheet,
 } from '../components/students';
+import { UnpaidStudentsSheet } from '../components/students/UnpaidStudentsSheet';
 import {
   AppButton,
   AppCard,
@@ -69,6 +70,7 @@ export function StudentsScreen({ onOpenStudentFeeHistory }: StudentsScreenProps 
   const [formOpen, setFormOpen] = useState(false);
   const [editingStudent, setEditingStudent] = useState<StudentFeeConfig | null>(null);
   const [csvOpen, setCsvOpen] = useState(false);
+  const [unpaidOpen, setUnpaidOpen] = useState(false);
   const [bannerMessage, setBannerMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -163,12 +165,17 @@ export function StudentsScreen({ onOpenStudentFeeHistory }: StudentsScreenProps 
   const importCsvMutation = useMutation({
     mutationFn: (payloads: StudentCreatePayload[]) =>
       importStudentsFromCsv(profile?.role, payloads),
-    onSuccess: async (imported) => {
+    onSuccess: async (res) => {
       setActionError(null);
       setCsvOpen(false);
       setFormOpen(false);
+      const parts: string[] = [];
+      if (res.createdCount > 0) parts.push(`নতুন যোগ: ${toBengaliDigits(res.createdCount)} জন`);
+      if (res.updatedCount > 0) parts.push(`আপডেট: ${toBengaliDigits(res.updatedCount)} জন`);
       setBannerMessage(
-        `${toBengaliDigits(imported.length)} জন শিক্ষার্থী সফলভাবে যুক্ত হয়েছে।`
+        parts.length > 0
+          ? `সফল! ${parts.join(' · ')}।`
+          : `${toBengaliDigits(res.students.length)} জন শিক্ষার্থীর তথ্য সম্পন্ন হয়েছে।`
       );
       await invalidateStudents();
     },
@@ -276,26 +283,35 @@ export function StudentsScreen({ onOpenStudentFeeHistory }: StudentsScreenProps 
             : 'শিক্ষার্থী তালিকা ও বিস্তারিত তথ্য'}
         </p>
 
-        {canManage && (
-          <div className="flex items-center gap-2.5 shrink-0">
-            <AppButton
-              variant="outline"
-              leftIcon={<Upload className="h-4 w-4" />}
-              onClick={() => {
-                setActionError(null);
-                setCsvOpen(true);
-              }}
-            >
-              Excel / CSV আমদানি
-            </AppButton>
-            <AppButton
-              leftIcon={<UserPlus className="h-4 w-4" />}
-              onClick={openAddForm}
-            >
-              নতুন শিক্ষার্থী
-            </AppButton>
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <AppButton
+            variant="secondary"
+            leftIcon={<ClipboardList className="h-4 w-4" />}
+            onClick={() => setUnpaidOpen(true)}
+          >
+            কে বেতন দেয়নি?
+          </AppButton>
+          {canManage && (
+            <>
+              <AppButton
+                variant="outline"
+                leftIcon={<Upload className="h-4 w-4" />}
+                onClick={() => {
+                  setActionError(null);
+                  setCsvOpen(true);
+                }}
+              >
+                Excel / CSV আমদানি
+              </AppButton>
+              <AppButton
+                leftIcon={<UserPlus className="h-4 w-4" />}
+                onClick={openAddForm}
+              >
+                নতুন শিক্ষার্থী
+              </AppButton>
+            </>
+          )}
+        </div>
       </div>
 
       {/* Success Toast / Inline Feedback Banner */}
@@ -506,6 +522,8 @@ export function StudentsScreen({ onOpenStudentFeeHistory }: StudentsScreenProps 
           await importCsvMutation.mutateAsync(payloads);
         }}
       />
+
+      <UnpaidStudentsSheet open={unpaidOpen} onClose={() => setUnpaidOpen(false)} />
     </div>
   );
 }

@@ -313,10 +313,16 @@ export async function deleteStudentWithoutHistory(
   }
 }
 
+export interface BulkImportStudentsResult {
+  students: StudentFeeConfig[];
+  createdCount: number;
+  updatedCount: number;
+}
+
 export async function importStudentsFromCsv(
   role: UserRole | null | undefined,
   payloads: readonly StudentCreatePayload[]
-): Promise<StudentFeeConfig[]> {
+): Promise<BulkImportStudentsResult> {
   assertPermission(role, 'students:manage');
 
   if (payloads.length === 0) {
@@ -329,11 +335,16 @@ export async function importStudentsFromCsv(
       headers: buildStudentApiHeaders(true),
       body: JSON.stringify({ students: payloads }),
     });
-    const data = await parseStudentApiResponse<{ students: StudentFeeConfig[] }>(
-      res,
-      'শিক্ষার্থী তালিকা আমদানি করা যায়নি।'
-    );
-    return data.students;
+    const data = await parseStudentApiResponse<{
+      students: StudentFeeConfig[];
+      createdCount?: number;
+      updatedCount?: number;
+    }>(res, 'শিক্ষার্থী তালিকা আমদানি করা যায়নি।');
+    return {
+      students: data.students,
+      createdCount: data.createdCount ?? data.students.length,
+      updatedCount: data.updatedCount ?? 0,
+    };
   }
 
   const rpcRows = payloads.map((p) => ({
@@ -359,5 +370,8 @@ export async function importStudentsFromCsv(
     throw localizeDatabaseError(error);
   }
 
-  return ((data ?? []) as SupabaseStudentRow[]).map((row) => mapRowToStudent(row, new Map()));
+  const students = ((data ?? []) as SupabaseStudentRow[]).map((row) =>
+    mapRowToStudent(row, new Map())
+  );
+  return { students, createdCount: students.length, updatedCount: 0 };
 }

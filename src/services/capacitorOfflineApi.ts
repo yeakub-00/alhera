@@ -497,13 +497,51 @@ async function handleOfflineApi(urlPath: string, method: string, bodyRaw: string
   }
   if (p === '/api/students/bulk-import' && m === 'POST') {
     const rows = Array.isArray(body.students) ? (body.students as Record<string, unknown>[]) : [];
-    const created: Record<string, unknown>[] = [];
-    for (const r of rows) {
-      const resp = await handleOfflineApi('/api/students', 'POST', JSON.stringify(r));
-      const d = await resp.json();
-      if (d.student) created.push(d.student);
+    const norm = (v: unknown) => String(v ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+    const existingAll = (await readCol('students')).live.map((e) => e.data!);
+    const byNameClass = new Map<string, Record<string, unknown>>();
+    const byNamePhone = new Map<string, Record<string, unknown>>();
+    for (const st of existingAll) {
+      if (st.isArchived) continue;
+      if (st.fullNameBn && st.classNameBn) byNameClass.set(`${norm(st.fullNameBn)}||${norm(st.classNameBn)}`, st);
+      if (st.fullNameBn && st.guardianPhone) byNamePhone.set(`${norm(st.fullNameBn)}||${String(st.guardianPhone).trim()}`, st);
     }
-    return jsonResp({ created, createdCount: created.length, skippedCount: 0 });
+    const touched: Record<string, unknown>[] = [];
+    let createdCount = 0;
+    let updatedCount = 0;
+    for (const r of rows) {
+      const nName = norm(r.fullNameBn);
+      const nClass = norm(r.classNameBn);
+      const cleanPhone = String(r.guardianPhone || '').trim();
+      const prev = byNameClass.get(`${nName}||${nClass}`) ?? (cleanPhone ? byNamePhone.get(`${nName}||${cleanPhone}`) : undefined);
+      if (prev) {
+        const nextFather = String(r.fatherNameBn || '').trim() || String(prev.fatherNameBn || '');
+        const nextPhone = cleanPhone || String(prev.guardianPhone || '');
+        const updated: Record<string, unknown> = {
+          ...prev,
+          fullNameBn: String(r.fullNameBn || prev.fullNameBn).trim(),
+          fatherNameBn: nextFather,
+          guardianNameBn: nextFather,
+          guardianPhone: nextPhone,
+          classNameBn: String(r.classNameBn || prev.classNameBn).trim(),
+          sectionNameBn: String(r.sectionNameBn || '').trim() || String(prev.sectionNameBn || ''),
+          customMonthlyFeePaisa: Number(r.customMonthlyFeePaisa || 0) > 0 ? Number(r.customMonthlyFeePaisa) : Number(prev.customMonthlyFeePaisa || 0),
+        };
+        await writeRec('students', String(updated.id), updated);
+        touched.push(updated);
+        updatedCount += 1;
+      } else {
+        const resp = await handleOfflineApi('/api/students', 'POST', JSON.stringify(r));
+        const d = await resp.json();
+        if (d.student) {
+          touched.push(d.student);
+          byNameClass.set(`${nName}||${nClass}`, d.student);
+          if (cleanPhone) byNamePhone.set(`${nName}||${cleanPhone}`, d.student);
+          createdCount += 1;
+        }
+      }
+    }
+    return jsonResp({ students: touched, createdCount, updatedCount });
   }
 
   // --- Expenses & Cashbook ---
@@ -632,6 +670,73 @@ async function handleOfflineApi(urlPath: string, method: string, bodyRaw: string
       expenseCount: expenses.length,
       categoryBreakdown: [],
       classBreakdown: [],
+    });
+  }
+
+  if (p === '/api/reports/unpaid-students' && m === 'GET') {
+    const now = new Date();
+    const defaultYm = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const rawMonth = url.searchParams.get('month') || defaultYm;
+    const monthYm = /^\d{4}-(0[1-9]|1[0-2])$/.test(rawMonth) ? rawMonth : defaultYm;
+    const filterClass = (url.searchParams.get('className') || '').trim();
+    const monthNamesBn = [
+      'জানুয়ারি', 'ফেব্রুয়ারি', 'মার্চ', 'এপ্রিল', 'মে', 'জুন',
+      'জুলাই', 'আগস্ট', 'সেপ্টেম্বর', 'অক্টোবর', 'নভেম্বর', 'ডিসেম্বর',
+    ];
+    const [yrStr, moStr] = monthYm.split('-');
+    const moIdx = Math.max(0, Math.min(11, Number(moStr) - 1));
+    const bnYear = String(yrStr).replace(/\d/g, (d) => BENGALI_DIGITS[Number(d)] ?? d);
+    const monthLabelBn = `${monthNamesBn[moIdx]} ${bnYear}`;
+
+    const activeStudents = (await readCol('students')).live
+      .map((e) => e.data!)
+      .filter((s) => !s.isArchived && s.status !== 'inactive');
+    const receipts = (await readCol('receipts')).live.map((e) => e.data!);
+    const paidIds = new Set<string>();
+    for (const r of receipts) {
+      const bmList = Array.isArray(r.billingMonths) ? r.billingMonths : [];
+      const coversBm = bmList.some((bm) => String(bm).startsWith(monthYm));
+      const lbl = String(r.tuitionMonthLabelBn || '');
+      const coversLbl = lbl.includes(monthNamesBn[moIdx] ?? '') && (lbl.includes(bnYear) || lbl.includes(yrStr ?? ''));
+      const paidThisMonth = String(r.paymentDateIso || '').startsWith(monthYm);
+      if (coversBm || coversLbl || paidThisMonth) paidIds.add(String(r.studentId));
+    }
+
+    const classMap = new Map<string, { classNameBn: string; totalStudents: number; paidCount: number; unpaidCount: number }>();
+    const unpaidStudents: Array<Record<string, unknown>> = [];
+    for (const s of activeStudents) {
+      const cls = String(s.classNameBn || 'অনির্ধারিত');
+      const entry = classMap.get(cls) ?? { classNameBn: cls, totalStudents: 0, paidCount: 0, unpaidCount: 0 };
+      entry.totalStudents += 1;
+      if (paidIds.has(String(s.id))) {
+        entry.paidCount += 1;
+      } else {
+        entry.unpaidCount += 1;
+        if (!filterClass || cls === filterClass) {
+          unpaidStudents.push({
+            id: s.id,
+            studentCode: s.studentCode,
+            fullNameBn: s.fullNameBn,
+            fatherNameBn: s.fatherNameBn || '',
+            guardianPhone: s.guardianPhone || '',
+            classNameBn: cls,
+            sectionNameBn: s.sectionNameBn || '',
+            duePaisa: Math.max(0, Number(s.customMonthlyFeePaisa || 0) - Number(s.waiverPaisa || 0)),
+          });
+        }
+      }
+      classMap.set(cls, entry);
+    }
+    const classes = Array.from(classMap.values());
+    const totalUnpaid = classes.reduce((s, c) => s + c.unpaidCount, 0);
+    return jsonResp({
+      month: monthYm,
+      monthLabelBn,
+      totalStudents: activeStudents.length,
+      totalPaid: activeStudents.length - totalUnpaid,
+      totalUnpaid,
+      classes,
+      unpaidStudents,
     });
   }
 

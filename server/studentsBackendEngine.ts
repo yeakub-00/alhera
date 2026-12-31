@@ -178,34 +178,127 @@ class StudentsBackendStore {
     this.persist();
   }
 
-  bulkImport(payloads: readonly StudentCreatePayload[]): StudentFeeConfig[] {
+  bulkImportWithStats(payloads: readonly StudentCreatePayload[]): {
+    students: StudentFeeConfig[];
+    createdCount: number;
+    updatedCount: number;
+  } {
     if (payloads.length === 0) {
       throw new Error('আমদানির জন্য কোনো বৈধ শিক্ষার্থীর তথ্য পাওয়া যায়নি।');
     }
-    const createdList: StudentFeeConfig[] = payloads.map((payload) => ({
-      id: `stu-${crypto.randomUUID()}`,
-      studentCode: this.generateUniqueCode(payload.admissionDate),
-      fullNameBn: payload.fullNameBn.trim(),
-      fatherNameBn: payload.fatherNameBn.trim(),
-      guardianNameBn: payload.fatherNameBn.trim(),
-      guardianPhone: payload.guardianPhone.trim(),
-      classNameBn: payload.classNameBn.trim(),
-      sectionNameBn: payload.sectionNameBn.trim(),
-      admissionDate: payload.admissionDate,
-      status: payload.status,
-      isArchived: false,
-      archivedAtIso: null,
-      isResidential: payload.isResidential,
-      customMonthlyFeePaisa: payload.customMonthlyFeePaisa,
-      customBoardingFeePaisa: payload.customBoardingFeePaisa,
-      waiverPaisa: payload.waiverPaisa,
-      isActive: payload.status === 'active',
-      hasFinancialHistory: false,
-      financialRecordCount: 0,
-    }));
-    this.students = [...createdList, ...this.students];
+
+    const normText = (val: string | null | undefined) =>
+      String(val ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+
+    const byNameClass = new Map<string, number>();
+    const byNamePhone = new Map<string, number>();
+    const working = [...this.students];
+
+    working.forEach((st, idx) => {
+      if (st.isArchived) return;
+      const nName = normText(st.fullNameBn);
+      const nClass = normText(st.classNameBn);
+      const nPhone = String(st.guardianPhone ?? '').trim();
+      if (nName && nClass) byNameClass.set(`${nName}||${nClass}`, idx);
+      if (nName && nPhone) byNamePhone.set(`${nName}||${nPhone}`, idx);
+    });
+
+    const newlyCreated: StudentFeeConfig[] = [];
+    const touched: StudentFeeConfig[] = [];
+    let createdCount = 0;
+    let updatedCount = 0;
+
+    for (const payload of payloads) {
+      const cleanName = payload.fullNameBn.trim();
+      const cleanFather = payload.fatherNameBn.trim();
+      const cleanPhone = payload.guardianPhone.trim();
+      const cleanClass = payload.classNameBn.trim();
+      const cleanSection = payload.sectionNameBn.trim();
+
+      const nName = normText(cleanName);
+      const nClass = normText(cleanClass);
+      const matchIdx =
+        byNameClass.get(`${nName}||${nClass}`) ??
+        (cleanPhone ? byNamePhone.get(`${nName}||${cleanPhone}`) : undefined);
+
+      if (matchIdx !== undefined && working[matchIdx]) {
+        const prev = working[matchIdx]!;
+        const nextFather = cleanFather || prev.fatherNameBn;
+        const nextPhone = cleanPhone || prev.guardianPhone;
+        const nextSection = cleanSection || prev.sectionNameBn;
+        const nextMonthlyFee =
+          payload.customMonthlyFeePaisa > 0
+            ? payload.customMonthlyFeePaisa
+            : prev.customMonthlyFeePaisa;
+        const nextBoardingFee =
+          payload.customBoardingFeePaisa > 0
+            ? payload.customBoardingFeePaisa
+            : prev.customBoardingFeePaisa;
+        const nextWaiver =
+          payload.waiverPaisa > 0 ? payload.waiverPaisa : prev.waiverPaisa;
+
+        const updated: StudentFeeConfig = {
+          ...prev,
+          fullNameBn: cleanName,
+          fatherNameBn: nextFather,
+          guardianNameBn: nextFather,
+          guardianPhone: nextPhone,
+          classNameBn: cleanClass || prev.classNameBn,
+          sectionNameBn: nextSection,
+          customMonthlyFeePaisa: nextMonthlyFee,
+          customBoardingFeePaisa: nextBoardingFee,
+          waiverPaisa: nextWaiver,
+        };
+        working[matchIdx] = updated;
+        if (nName && normText(updated.classNameBn)) {
+          byNameClass.set(`${nName}||${normText(updated.classNameBn)}`, matchIdx);
+        }
+        if (nName && nextPhone) {
+          byNamePhone.set(`${nName}||${nextPhone}`, matchIdx);
+        }
+        touched.push(updated);
+        updatedCount += 1;
+      } else {
+        const created: StudentFeeConfig = {
+          id: `stu-${crypto.randomUUID()}`,
+          studentCode: this.generateUniqueCode(payload.admissionDate),
+          fullNameBn: cleanName,
+          fatherNameBn: cleanFather,
+          guardianNameBn: cleanFather,
+          guardianPhone: cleanPhone,
+          classNameBn: cleanClass,
+          sectionNameBn: cleanSection,
+          admissionDate: payload.admissionDate,
+          status: payload.status,
+          isArchived: false,
+          archivedAtIso: null,
+          isResidential: payload.isResidential,
+          customMonthlyFeePaisa: payload.customMonthlyFeePaisa,
+          customBoardingFeePaisa: payload.customBoardingFeePaisa,
+          waiverPaisa: payload.waiverPaisa,
+          isActive: payload.status === 'active',
+          hasFinancialHistory: false,
+          financialRecordCount: 0,
+        };
+        const newIdx = working.length;
+        working.push(created);
+        if (nName && nClass) byNameClass.set(`${nName}||${nClass}`, newIdx);
+        if (nName && cleanPhone) byNamePhone.set(`${nName}||${cleanPhone}`, newIdx);
+        newlyCreated.push(created);
+        touched.push(created);
+        createdCount += 1;
+      }
+    }
+
+    // Put newly created students at top while preserving existing order for updated ones
+    const createdIds = new Set(newlyCreated.map((s) => s.id));
+    this.students = [...newlyCreated, ...working.filter((s) => !createdIds.has(s.id))];
     this.persist();
-    return createdList;
+    return { students: touched, createdCount, updatedCount };
+  }
+
+  bulkImport(payloads: readonly StudentCreatePayload[]): StudentFeeConfig[] {
+    return this.bulkImportWithStats(payloads).students;
   }
 }
 
