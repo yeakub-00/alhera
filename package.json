@@ -3,7 +3,7 @@
   "description": "Offline-first Madrasa Fee Manager with Syncthing folder sync",
   "author": "Al-Hera Dakhil Madrasah",
   "private": true,
-  "version": "1.0.3",
+  "version": "1.0.4",
   "main": "desktop/main.cjs",
   "type": "module",
   "scripts": {

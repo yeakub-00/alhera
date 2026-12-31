@@ -1317,10 +1317,16 @@ export function createExpressApp() {
       }
     }
 
+    // Include ALL actual money collected from issued receipts (both invoice-allocated
+    // and direct 13-head itemized receipts that were cut without generating invoices first).
+    const receiptTotalCollectedPaisa = cashCollectedPaisa + digitalCollectedPaisa;
+    totalCollectedPaisa = Math.max(totalCollectedPaisa, receiptTotalCollectedPaisa);
+
     const waiverReport = waiverArrearsBackendStore.getWaiverReport({ status: 'all' });
+    const collectionDenominator = totalPayablePaisa > 0 ? totalPayablePaisa : totalCollectedPaisa;
     const collectionPercent =
-      totalPayablePaisa > 0
-        ? Math.min(100, Math.round((totalCollectedPaisa / totalPayablePaisa) * 1000) / 10)
+      collectionDenominator > 0
+        ? Math.min(100, Math.round((totalCollectedPaisa / collectionDenominator) * 1000) / 10)
         : 0;
 
     res.json({

@@ -550,7 +550,19 @@ async function handleOfflineApi(urlPath: string, method: string, bodyRaw: string
       .map((e) => e.data!)
       .sort((a, b) => String(b.expenseDate).localeCompare(String(a.expenseDate)));
     const totalExpensePaisa = expenses.reduce((s, e) => s + Number(e.amountPaisa || 0), 0);
-    return jsonResp({ expenses, totalExpensePaisa, count: expenses.length });
+    const cashExpensePaisa = expenses
+      .filter((e) => e.paymentMethod === 'cash')
+      .reduce((s, e) => s + Number(e.amountPaisa || 0), 0);
+    return jsonResp({
+      summary: {
+        totalCount: expenses.length,
+        totalExpensePaisa,
+        cashExpensePaisa,
+        digitalExpensePaisa: totalExpensePaisa - cashExpensePaisa,
+        byCategory: [],
+      },
+      expenses,
+    });
   }
   if (p === '/api/expenses' && m === 'POST') {
     const existing = (await readCol('expenses')).live.map((e) => e.data!);
@@ -594,12 +606,17 @@ async function handleOfflineApi(urlPath: string, method: string, bodyRaw: string
     const receipts = (await readCol('receipts')).live
       .map((e) => e.data!)
       .sort((a, b) => String(b.paymentDateIso || '').localeCompare(String(a.paymentDateIso || '')));
-    const totalCollectedPaisa = receipts.reduce((s, r) => s + Number(r.amountReceivedPaisa || 0), 0);
+    const totalAmountReceivedPaisa = receipts.reduce((s, r) => s + Number(r.amountReceivedPaisa || 0), 0);
+    const cashCount = receipts.filter((r) => r.paymentMethod === 'cash').length;
     return jsonResp({
-      receipts,
-      totalCount: receipts.length,
-      totalCollectedPaisa,
       institution: (await readCol('madrasa_profile')).live[0]?.data ?? DEFAULT_PROFILE,
+      summary: {
+        totalReceiptsCount: receipts.length,
+        totalAmountReceivedPaisa,
+        cashCount,
+        digitalCount: receipts.length - cashCount,
+      },
+      receipts,
     });
   }
   if (p.startsWith('/api/receipts/') && m === 'GET') {
@@ -607,7 +624,7 @@ async function handleOfflineApi(urlPath: string, method: string, bodyRaw: string
     const receipts = (await readCol('receipts')).live.map((e) => e.data!);
     const found = receipts.find((r) => r.id === key || r.paymentId === key || r.receiptNumber === key);
     if (!found) return jsonResp({ error: 'রসিদ পাওয়া যায়নি।' }, 404);
-    return jsonResp({ receipt: found });
+    return jsonResp(found);
   }
 
   // --- Fees ---
@@ -656,20 +673,59 @@ async function handleOfflineApi(urlPath: string, method: string, bodyRaw: string
 
   // --- Cashbook, Live Summary, Invoices, Payments, Arrears & Waivers ---
   if (p === '/api/cashbook' && m === 'GET') {
-    const receipts = (await readCol('receipts')).live.map((e) => e.data!);
-    const expenses = (await readCol('expenses')).live.map((e) => e.data!);
+    const dateFrom = url.searchParams.get('dateFrom');
+    const dateTo = url.searchParams.get('dateTo');
+    const inRange = (iso: string) => {
+      const day = String(iso || '').slice(0, 10);
+      if (dateFrom && day < dateFrom) return false;
+      if (dateTo && day > dateTo) return false;
+      return true;
+    };
+    const receipts = (await readCol('receipts')).live.map((e) => e.data!).filter((r) => inRange(String(r.paymentDateIso || '')));
+    const expenses = (await readCol('expenses')).live.map((e) => e.data!).filter((ex) => inRange(String(ex.expenseDate || '')));
     const totalIncomePaisa = receipts.reduce((s, r) => s + Number(r.amountReceivedPaisa || 0), 0);
+    const cashIncomePaisa = receipts.filter((r) => r.paymentMethod === 'cash').reduce((s, r) => s + Number(r.amountReceivedPaisa || 0), 0);
     const totalExpensePaisa = expenses.reduce((s, e) => s + Number(e.amountPaisa || 0), 0);
+    const cashExpensePaisa = expenses.filter((e) => e.paymentMethod === 'cash').reduce((s, e) => s + Number(e.amountPaisa || 0), 0);
+    const entries = [
+      ...receipts.map((r) => ({
+        id: `in-${r.id}`,
+        entryType: 'income',
+        dateIso: String(r.paymentDateIso || ''),
+        referenceNo: String(r.receiptNumber || ''),
+        titleBn: `${r.studentNameBn || 'শিক্ষার্থী'} (${r.classNameBn || ''})`,
+        partyBn: String(r.studentNameBn || ''),
+        categoryOrMethodBn: r.paymentMethod === 'cash' ? 'নগদ' : 'ডিজিটাল',
+        amountPaisa: Number(r.amountReceivedPaisa || 0),
+        recordedByNameBn: String(r.receiverNameBn || ''),
+      })),
+      ...expenses.map((ex) => ({
+        id: `ex-${ex.id}`,
+        entryType: 'expense',
+        dateIso: String(ex.expenseDate || ''),
+        referenceNo: String(ex.voucherNumber || ''),
+        titleBn: String(ex.titleBn || ''),
+        partyBn: String(ex.paidToBn || ''),
+        categoryOrMethodBn: ex.paymentMethod === 'cash' ? 'নগদ' : 'ডিজিটাল',
+        amountPaisa: Number(ex.amountPaisa || 0),
+        recordedByNameBn: String(ex.recordedByNameBn || ''),
+      })),
+    ].sort((a, b) => b.dateIso.localeCompare(a.dateIso));
     return jsonResp({
-      entries: [],
-      expenses,
+      dateFrom,
+      dateTo,
       totalIncomePaisa,
+      cashIncomePaisa,
+      digitalIncomePaisa: totalIncomePaisa - cashIncomePaisa,
       totalExpensePaisa,
+      cashExpensePaisa,
+      digitalExpensePaisa: totalExpensePaisa - cashExpensePaisa,
       netBalancePaisa: totalIncomePaisa - totalExpensePaisa,
-      receiptCount: receipts.length,
+      netCashInHandPaisa: cashIncomePaisa - cashExpensePaisa,
+      incomeCount: receipts.length,
       expenseCount: expenses.length,
-      categoryBreakdown: [],
-      classBreakdown: [],
+      expenseByCategory: [],
+      entries,
     });
   }
 
@@ -753,6 +809,7 @@ async function handleOfflineApi(urlPath: string, method: string, bodyRaw: string
       .filter((r) => r.paymentMethod === 'cash')
       .reduce((s, r) => s + Number(r.amountReceivedPaisa || 0), 0);
     const totalPayablePaisa = invoices.reduce((s, i) => s + Number(i.netPayablePaisa || 0), 0);
+    const collectionDenom = totalPayablePaisa > 0 ? totalPayablePaisa : totalCollectedPaisa;
     return jsonResp({
       generatedAtIso: new Date().toISOString(),
       totalStudentsCount: students.length,
@@ -764,7 +821,7 @@ async function handleOfflineApi(urlPath: string, method: string, bodyRaw: string
       totalCollectedPaisa,
       totalDuePaisa: Math.max(0, totalPayablePaisa - totalCollectedPaisa),
       totalRefundReversalsPaisa: 0,
-      collectionPercent: totalPayablePaisa > 0 ? Math.min(100, Math.round((totalCollectedPaisa / totalPayablePaisa) * 100)) : 0,
+      collectionPercent: collectionDenom > 0 ? Math.min(100, Math.round((totalCollectedPaisa / collectionDenom) * 1000) / 10) : 0,
       cashCollectedPaisa,
       digitalCollectedPaisa: totalCollectedPaisa - cashCollectedPaisa,
       paidInvoiceCount: 0,
@@ -774,7 +831,7 @@ async function handleOfflineApi(urlPath: string, method: string, bodyRaw: string
       dueStudentCount: 0,
       pendingWaiversCount: waivers.filter((w) => w.approvalStatus === 'pending').length,
       totalReceiptsCount: receipts.length,
-      recentReceipts: receipts.slice(0, 5),
+      recentReceipts: receipts.slice(0, 15),
     });
   }
 
@@ -862,11 +919,36 @@ async function handleOfflineApi(urlPath: string, method: string, bodyRaw: string
     return jsonResp({ receipt: rcpt, issuedReceipt: rcpt }, 201);
   }
   if (p === '/api/arrears' && m === 'GET') {
-    return jsonResp({ items: [], totalDuePaisa: 0, studentCount: 0, invoiceCount: 0 });
+    return jsonResp({
+      items: [],
+      summary: {
+        totalOutstandingPaisa: 0,
+        totalUnpaidMonthsCount: 0,
+        affectedStudentCount: 0,
+        unpaidInvoiceCount: 0,
+        partialInvoiceCount: 0,
+        fullyWaivedExcludedCount: 0,
+        totalRefundReversalsPaisa: 0,
+      },
+      availableClasses: [...DEFAULT_CLASSES],
+      availableBillingMonths: [],
+    });
   }
   if (p === '/api/waivers/report' && m === 'GET') {
     const waivers = (await readCol('waivers')).live.map((e) => e.data!);
-    return jsonResp({ waivers, totalWaiverPaisa: 0, pendingCount: 0, approvedCount: 0, classReport: [] });
+    const approved = waivers.filter((w) => w.approvalStatus === 'approved');
+    const pending = waivers.filter((w) => w.approvalStatus === 'pending');
+    const rejected = waivers.filter((w) => w.approvalStatus === 'rejected');
+    return jsonResp({
+      totalApprovedCount: approved.length,
+      totalPendingCount: pending.length,
+      totalRejectedCount: rejected.length,
+      fullWaiverApprovedCount: approved.filter((w) => w.waiverType === 'full').length,
+      partialWaiverApprovedCount: approved.filter((w) => w.waiverType === 'partial').length,
+      totalMonthlyWaivedPaisa: approved.reduce((s, w) => s + Number(w.waiverPaisa || 0), 0),
+      byClass: [],
+      waivers,
+    });
   }
 
   return jsonResp({ error: `অফলাইন মোবাইল মোডে এই ঠিকানাটি পাওয়া যায়নি: ${p}` }, 404);
