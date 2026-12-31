@@ -155,7 +155,7 @@ export function ClassStudentRoster({
               }
               title={acc.fullNameBn}
               subtitle={`${acc.studentCode} · পিতা: ${acc.fatherNameBn}${
-                acc.isActive === false ? ' · নিষ্ক্রিয়/বদলি' : ''
+                acc.isActive === false ? ' · নিষ্ক্রিয়' : ''
               }${
                 acc.creditBalancePaisa > 0
                   ? ` · অগ্রিম ক্রেডিট ${formatBDT(acc.creditBalancePaisa)}`

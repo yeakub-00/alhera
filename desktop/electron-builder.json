@@ -1,0 +1,42 @@
+{
+  "appId": "com.alhera.feemanager.offline",
+  "productName": "Al-Hera Fee Manager",
+  "directories": {
+    "output": "release"
+  },
+  "extraMetadata": {
+    "main": "dist-server/main.cjs"
+  },
+  "files": [
+    "dist/**/*",
+    "dist-server/**/*",
+    "package.json",
+    "!node_modules/**/*"
+  ],
+  "npmRebuild": false,
+  "publish": [
+    {
+      "provider": "github",
+      "owner": "yeakub-00",
+      "repo": "alhera",
+      "releaseType": "release"
+    }
+  ],
+  "win": {
+    "target": [
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      }
+    ],
+    "icon": "public/assets/al-hera-logo.png"
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "Al-Hera Fee Manager",
+    "artifactName": "AlHera-FeeManager-Setup.exe"
+  }
+}

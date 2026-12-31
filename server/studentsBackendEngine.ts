@@ -7,6 +7,7 @@ import type {
 } from '../src/types/finance.ts';
 import { feeBackendStore, type BackendStudentRef } from './feeBackendEngine.ts';
 import { readJsonStore, registerStoreReloader, writeJsonStore } from './jsonPersistence.ts';
+import { getSyncDeviceCode, isSyncFolderStoreEnabled } from './syncFolderStore.ts';
 
 const STUDENTS_STORE_FILE = 'students-store.json';
 
@@ -64,11 +65,12 @@ class StudentsBackendStore {
 
   private generateUniqueCode(admissionDate: string): string {
     const year = admissionDate.slice(0, 4) || String(new Date().getFullYear());
+    const devicePrefix = isSyncFolderStoreEnabled() ? `${getSyncDeviceCode()}-` : '';
     this.nextSeq = Math.max(this.nextSeq, computeNextSeq(this.students));
-    let candidate = `MFM-${year}-${String(this.nextSeq).padStart(4, '0')}`;
+    let candidate = `MFM-${devicePrefix}${year}-${String(this.nextSeq).padStart(4, '0')}`;
     while (this.students.some((s) => s.studentCode.toUpperCase() === candidate.toUpperCase())) {
       this.nextSeq += 1;
-      candidate = `MFM-${year}-${String(this.nextSeq).padStart(4, '0')}`;
+      candidate = `MFM-${devicePrefix}${year}-${String(this.nextSeq).padStart(4, '0')}`;
     }
     this.nextSeq += 1;
     return candidate;

@@ -63,16 +63,16 @@ type DatePreset = 'today' | 'month' | 'all' | 'custom';
 type ReportSubSection = 'cashbook' | 'expenses' | 'overview';
 
 const DATE_PRESET_OPTIONS: readonly { value: DatePreset; label: string }[] = [
-  { value: 'today', label: 'আজকের দৈনিক' },
+  { value: 'today', label: 'আজ' },
   { value: 'month', label: 'এই মাস' },
-  { value: 'all', label: 'সকল সময়' },
-  { value: 'custom', label: 'নির্দিষ্ট তারিখ' },
+  { value: 'all', label: 'সব' },
+  { value: 'custom', label: 'তারিখ' },
 ];
 
 const REPORT_SECTION_OPTIONS: readonly { value: ReportSubSection; label: string }[] = [
-  { value: 'cashbook', label: 'ক্যাশবুক লেজার' },
-  { value: 'expenses', label: 'খরচের ভাউচার' },
-  { value: 'overview', label: 'ফি সংগ্রহ খতিয়ান' },
+  { value: 'cashbook', label: 'সব লেনদেন' },
+  { value: 'expenses', label: 'খরচের তালিকা' },
+  { value: 'overview', label: 'ফি আদায়ের হিসাব' },
 ];
 
 const EXPENSE_PAYMENT_METHODS: readonly {
@@ -342,8 +342,8 @@ export function ReportsScreen() {
       {/* Header & Action Toolbar */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <SectionHeader
-          title="আয়-ব্যয় ও ক্যাশবুক"
-          subtitle="দৈনিক ও মাসিক ফি আদায়, খরচের ভাউচার ও ক্যাশ ব্যালেন্স"
+          title="আয়-ব্যয় ও হিসাব"
+          subtitle="দৈনিক ও মাসিক আয়, খরচ এবং ক্যাশ ব্যালেন্স"
         />
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           {canCreateExpense && (
@@ -353,7 +353,7 @@ export function ReportsScreen() {
               leftIcon={<Plus className="h-4 w-4" />}
               onClick={handleOpenExpenseModal}
             >
-              নতুন খরচ যোগ করুন
+              খরচ লিখুন
             </AppButton>
           )}
           <AppButton
@@ -364,7 +364,7 @@ export function ReportsScreen() {
             leftIcon={<Download className="h-4 w-4" />}
             onClick={() => void handleExportCashbookExcel()}
           >
-            ক্যাশবুক Excel
+            Excel
           </AppButton>
           <AppButton
             variant="outline"
@@ -374,7 +374,7 @@ export function ReportsScreen() {
             leftIcon={<Printer className="h-4 w-4" />}
             onClick={() => void handlePrintCashbookA4()}
           >
-            প্রিন্ট (A4)
+            প্রিন্ট
           </AppButton>
           <AppButton
             variant="ghost"
@@ -479,7 +479,7 @@ export function ReportsScreen() {
         <>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
             <StatCard
-              label="মোট ফি আদায় (আয়)"
+              label="মোট আয়"
               value={formatBDT(cashbook.totalIncomePaisa)}
               meta={`${toBengaliDigits(cashbook.incomeCount)} টি রসিদ · নগদ ${formatBDT(
                 cashbook.cashIncomePaisa
@@ -488,25 +488,25 @@ export function ReportsScreen() {
               icon={<ArrowDownLeft className="h-4 w-4" />}
             />
             <StatCard
-              label="মোট মাদ্রাসা খরচ (ব্যয়)"
+              label="মোট খরচ"
               value={formatBDT(cashbook.totalExpensePaisa)}
-              meta={`${toBengaliDigits(cashbook.expenseCount)} টি ভাউচার · নগদ ${formatBDT(
+              meta={`${toBengaliDigits(cashbook.expenseCount)} টি খরচ · নগদ ${formatBDT(
                 cashbook.cashExpensePaisa
               )}`}
               tone="danger"
               icon={<ArrowUpRight className="h-4 w-4" />}
             />
             <StatCard
-              label="নিট ক্যাশ ব্যালেন্স"
+              label="মোট অবশিষ্ট"
               value={formatBDT(cashbook.netBalancePaisa)}
-              meta="সকল মাধ্যম মিলিয়ে (আয় − ব্যয়)"
+              meta="আয় − খরচ"
               tone={cashbook.netBalancePaisa >= 0 ? 'success' : 'danger'}
               icon={<Wallet className="h-4 w-4" />}
             />
             <StatCard
-              label="হাতে নগদ স্থিতি"
+              label="হাতে নগদ"
               value={formatBDT(cashbook.netCashInHandPaisa)}
-              meta={`বিকাশ/ব্যাংক নিট: ${formatBDT(
+              meta={`বিকাশ/ব্যাংক: ${formatBDT(
                 cashbook.digitalIncomePaisa - cashbook.digitalExpensePaisa
               )}`}
             />
@@ -552,10 +552,8 @@ export function ReportsScreen() {
               )}
 
               <SectionHeader
-                title="সমন্বিত আয়-ব্যয় লেজার"
-                subtitle={`মোট ${toBengaliDigits(
-                  cashbook.entries.length
-                )} টি লেনদেন (তারিখের ক্রমানুসারে)`}
+                title="আয়-ব্যয়ের তালিকা"
+                subtitle={`মোট ${toBengaliDigits(cashbook.entries.length)} টি লেনদেন`}
               />
 
               {cashbook.entries.length === 0 ? (

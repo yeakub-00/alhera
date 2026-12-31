@@ -23,6 +23,7 @@ import {
 import { useAuth } from '../auth/AuthContext';
 import { useFirebaseSync } from '../auth/FirebaseSyncContext';
 import { hasPermission, ROLE_SHORT_LABELS } from '../auth/permissions';
+import { OfflineSyncCard } from '../components/settings/OfflineSyncCard';
 import {
   AppButton,
   AppCard,
@@ -423,6 +424,9 @@ export function SettingsScreen() {
 
   return (
     <div className="space-y-8 max-w-4xl">
+      {/* Offline Syncthing Sync & 1-Click Backup (shown only in offline desktop/mobile sync mode) */}
+      <OfflineSyncCard />
+
       {/* Section 0: Firebase Cloud Sync & Multi-Device Backup */}
       <section className="space-y-4">
         <SectionHeader

@@ -60,9 +60,9 @@ import { WAIVER_STATUS_LABELS } from '../validation/waiverSchema';
 type ActiveSubView = 'arrears' | 'waivers' | 'waiver-report';
 
 const SUB_VIEW_TABS: readonly { value: ActiveSubView; label: string }[] = [
-  { value: 'arrears', label: 'বকেয়া ব্যবস্থাপনা' },
-  { value: 'waivers', label: 'ফি ছাড় ও অনুমোদন' },
-  { value: 'waiver-report', label: 'ছাড় প্রতিবেদন' },
+  { value: 'arrears', label: 'বকেয়া তালিকা' },
+  { value: 'waivers', label: 'ফি ছাড়' },
+  { value: 'waiver-report', label: 'ছাড়ের হিসাব' },
 ];
 
 const WAIVER_STATUS_FILTERS: readonly {
@@ -266,7 +266,7 @@ export function WaiverArrearsScreen({
               setRequestOpen(true);
             }}
           >
-            নতুন ফি ছাড় আবেদন
+            নতুন ফি ছাড়
           </AppButton>
         )}
       </div>
@@ -342,18 +342,24 @@ export function WaiverArrearsScreen({
               </AppCard>
 
               {/* KPI Strip */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+              <div
+                className={`grid grid-cols-1 gap-3.5 ${
+                  arrears.summary.totalRefundReversalsPaisa > 0
+                    ? 'sm:grid-cols-2 lg:grid-cols-4'
+                    : 'sm:grid-cols-3'
+                }`}
+              >
                 <StatCard
-                  label="সম্পূর্ণ বকেয়া বিল"
+                  label="সম্পূর্ণ বকেয়া"
                   value={`${toBengaliDigits(arrears.summary.unpaidInvoiceCount)} টি`}
-                  meta="কোনো টাকা জমা হয়নি"
+                  meta="টাকা জমা হয়নি"
                   tone="danger"
                   icon={<AlertCircle className="h-4 w-4" strokeWidth={1.75} />}
                 />
                 <StatCard
-                  label="আংশিক পরিশোধিত"
+                  label="আংশিক জমা"
                   value={`${toBengaliDigits(arrears.summary.partialInvoiceCount)} টি`}
-                  meta="অবশিষ্ট বকেয়া রয়েছে"
+                  meta="বাকি রয়ে গেছে"
                   tone="warning"
                   icon={<Clock className="h-4 w-4" strokeWidth={1.75} />}
                 />
@@ -364,11 +370,13 @@ export function WaiverArrearsScreen({
                   tone="success"
                   icon={<BadgePercent className="h-4 w-4" strokeWidth={1.75} />}
                 />
-                <StatCard
-                  label="রিফান্ড / রিভার্সাল"
-                  value={formatBDT(arrears.summary.totalRefundReversalsPaisa)}
-                  meta="অনুমোদিত সমন্বয়"
-                />
+                {arrears.summary.totalRefundReversalsPaisa > 0 && (
+                  <StatCard
+                    label="সমন্বয়"
+                    value={formatBDT(arrears.summary.totalRefundReversalsPaisa)}
+                    meta="রিফান্ড / রিভার্সাল"
+                  />
+                )}
               </div>
 
               {/* Filters & Export Toolbar */}
@@ -427,7 +435,7 @@ export function WaiverArrearsScreen({
                       leftIcon={<Download className="h-4 w-4" />}
                       onClick={() => void handleExportDueExcel()}
                     >
-                      বকেয়া Excel (.xlsx)
+                      Excel ডাউনলোড
                     </AppButton>
                     <AppButton
                       variant="outline"
@@ -437,7 +445,7 @@ export function WaiverArrearsScreen({
                       leftIcon={<Printer className="h-4 w-4" />}
                       onClick={() => void handlePrintDueA4()}
                     >
-                      বকেয়া প্রিন্ট (A4)
+                      প্রিন্ট
                     </AppButton>
                   </div>
                 </div>

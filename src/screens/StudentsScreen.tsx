@@ -42,7 +42,6 @@ const STATUS_FILTER_OPTIONS: readonly { value: StudentStatusFilter; label: strin
   { value: 'all', label: 'সকল' },
   { value: 'active', label: 'সক্রিয়' },
   { value: 'inactive', label: 'নিষ্ক্রিয়' },
-  { value: 'transferred', label: 'বদলি' },
   { value: 'archived', label: 'আর্কাইভ' },
 ];
 
@@ -317,11 +316,11 @@ export function StudentsScreen({ onOpenStudentFeeHistory }: StudentsScreenProps 
       )}
 
       {/* Status Summary Metrics */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <StatCard
           label="সক্রিয় শিক্ষার্থী"
           value={`${toBengaliDigits(counts.active)} জন`}
-          meta="বর্তমানে অধ্যয়নরত"
+          meta="বর্তমানে পড়ছে"
           tone="success"
           icon={<Users className="h-4 w-4" />}
         />
@@ -332,12 +331,7 @@ export function StudentsScreen({ onOpenStudentFeeHistory }: StudentsScreenProps 
           tone="warning"
         />
         <StatCard
-          label="বদলি"
-          value={`${toBengaliDigits(counts.transferred)} জন`}
-          meta="অন্য প্রতিষ্ঠানে স্থানান্তরিত"
-        />
-        <StatCard
-          label="আর্কাইভকৃত"
+          label="আর্কাইভ"
           value={`${toBengaliDigits(counts.archived)} জন`}
           meta="হিসাবসহ সংরক্ষিত"
         />

@@ -11,6 +11,7 @@ import type {
   UpdateMadrasaProfileInput,
 } from '../src/types/receipts.ts';
 import { readJsonStore, registerStoreReloader, writeJsonStore } from './jsonPersistence.ts';
+import { getSyncDeviceCode, isSyncFolderStoreEnabled } from './syncFolderStore.ts';
 
 const RECEIPT_STORE_FILE = 'receipt-store.json';
 
@@ -185,6 +186,22 @@ class ReceiptBackendStore {
   }
 
   getNextSerialNumber(): string {
+    if (isSyncFolderStoreEnabled()) {
+      const prefix = `${getSyncDeviceCode()}-`;
+      let maxSerial = 1000;
+      for (const r of this.receipts) {
+        if (r.receiptNumber.startsWith(prefix)) {
+          const match = r.receiptNumber.match(/(\d+)$/);
+          if (match) {
+            const numeric = Number(match[1]);
+            if (Number.isInteger(numeric) && numeric > maxSerial) {
+              maxSerial = numeric;
+            }
+          }
+        }
+      }
+      return `${prefix}${maxSerial + 1}`;
+    }
     let maxSerial = 1000;
     for (const r of this.receipts) {
       const numeric = Number(r.receiptNumber);

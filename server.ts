@@ -17,8 +17,18 @@ import {
   flushDirtyJsonStores,
   hasDirtyJsonStores,
   hydrateAllJsonStores,
+  initSyncFolderWatching,
   logStorageModeOnce,
+  reloadAllRegisteredStoresFromSyncFolder,
 } from './server/jsonPersistence.ts';
+import {
+  createSyncBackupPayload,
+  getSyncStatusSnapshot,
+  isSyncFolderStoreEnabled,
+  restoreSyncBackupPayload,
+  stopSyncFolderWatcher,
+  type SyncBackupPayload,
+} from './server/syncFolderStore.ts';
 import { paymentBackendStore } from './server/paymentBackendEngine.ts';
 import { receiptBackendStore } from './server/receiptBackendEngine.ts';
 import { studentsBackendStore } from './server/studentsBackendEngine.ts';
@@ -1713,6 +1723,87 @@ export function createExpressApp() {
     }
   });
 
+  // --- Offline Syncthing Folder Sync, First-Run Setup & 1-Click Backup APIs ---
+  app.get('/api/sync/status', requireVerifiedSession, (_req, res) => {
+    res.json(getSyncStatusSnapshot());
+  });
+
+  app.post('/api/sync/refresh', requireVerifiedSession, (_req, res) => {
+    if (isSyncFolderStoreEnabled()) {
+      reloadAllRegisteredStoresFromSyncFolder();
+    }
+    res.json(getSyncStatusSnapshot());
+  });
+
+  app.get('/api/sync/backup', requireVerifiedAdmin, (_req, res) => {
+    if (!isSyncFolderStoreEnabled()) {
+      res.status(400).json({ error: 'অফলাইন সিঙ্ক ফোল্ডার মোড সক্রিয় নেই।' });
+      return;
+    }
+    const payload = createSyncBackupPayload();
+    const dateTag = new Date().toISOString().slice(0, 10);
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="madrasa-backup-${dateTag}.json"`);
+    res.send(JSON.stringify(payload, null, 2));
+  });
+
+  app.post('/api/sync/restore', requireVerifiedAdmin, (req, res) => {
+    if (!isSyncFolderStoreEnabled()) {
+      res.status(400).json({ error: 'অফলাইন সিঙ্ক ফোল্ডার মোড সক্রিয় নেই।' });
+      return;
+    }
+    try {
+      const result = restoreSyncBackupPayload(req.body as SyncBackupPayload);
+      reloadAllRegisteredStoresFromSyncFolder();
+      res.json({ ok: true, ...result, status: getSyncStatusSnapshot() });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'ব্যাকআপ ফাইল রিস্টোর করা যায়নি।',
+      });
+    }
+  });
+
+  app.get('/api/auth/setup-status', (_req, res) => {
+    res.json({
+      offlineSyncEnabled: isSyncFolderStoreEnabled(),
+      needsSetup: isSyncFolderStoreEnabled() && authBackendStore.listUsers().length === 0,
+    });
+  });
+
+  app.post('/api/auth/setup-first-admin', (req, res) => {
+    if (!isSyncFolderStoreEnabled()) {
+      res.status(400).json({ error: 'এই সেটআপ শুধুমাত্র অফলাইন ডেস্কটপ অ্যাপের জন্য।' });
+      return;
+    }
+    if (authBackendStore.listUsers().length > 0) {
+      res.status(409).json({ error: 'ইতিমধ্যেই অ্যাডমিন অ্যাকাউন্ট তৈরি আছে। লগইন করুন।' });
+      return;
+    }
+    const parsed = authCreateUserSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'সঠিক তথ্য দিন।' });
+      return;
+    }
+    try {
+      const created = authBackendStore.createUserByAdmin({
+        fullNameBn: parsed.data.fullNameBn || 'প্রধান অ্যাডমিন',
+        phone: parsed.data.phone,
+        email: parsed.data.email ?? null,
+        password: parsed.data.password,
+        role: 'admin',
+      });
+      const loginResult = authBackendStore.loginWithIdentifier(
+        parsed.data.phone,
+        parsed.data.password
+      );
+      res.status(201).json({ user: created, ...loginResult });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'প্রথম অ্যাডমিন অ্যাকাউন্ট তৈরি করা যায়নি।',
+      });
+    }
+  });
+
   // Global Express 404 handler for unknown /api/* routes
   app.use('/api/*', (_req, res) => {
     res.status(404).json({ error: 'অনুরোধকৃত API ঠিকানা পাওয়া যায়নি।' });
@@ -1736,11 +1827,20 @@ export function createExpressApp() {
   return app;
 }
 
-async function startServer() {
-  try {
-    await hydrateAllJsonStores(true);
-  } catch (err) {
-    console.error('[mfm-storage] Initial Supabase hydration failed:', err);
+export async function startServer(options?: {
+  port?: number;
+  host?: string;
+  distDir?: string;
+}): Promise<{ port: number; close: () => Promise<void> }> {
+  if (isSyncFolderStoreEnabled()) {
+    reloadAllRegisteredStoresFromSyncFolder();
+    initSyncFolderWatching();
+  } else {
+    try {
+      await hydrateAllJsonStores(true);
+    } catch (err) {
+      console.error('[mfm-storage] Initial Supabase hydration failed:', err);
+    }
   }
 
   const app = createExpressApp();
@@ -1756,7 +1856,7 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, 'dist');
+    const distDir = options?.distDir ?? path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
       const indexHtml = path.join(distDir, 'index.html');
@@ -1768,12 +1868,26 @@ async function startServer() {
     });
   }
 
-  const port = Number(process.env.PORT || 3000);
-  app.listen(port, '0.0.0.0', () => {
-    console.log(`Madrasa Fee Manager server running on http://0.0.0.0:${port}`);
+  const targetPort = options?.port ?? Number(process.env.PORT || 3000);
+  const targetHost = options?.host ?? process.env.SYNC_BIND_HOST ?? '0.0.0.0';
+
+  return new Promise((resolve) => {
+    const server = app.listen(targetPort, targetHost, () => {
+      const addr = server.address();
+      const actualPort = typeof addr === 'object' && addr ? addr.port : targetPort;
+      console.log(`Madrasa Fee Manager server running on http://${targetHost}:${actualPort}`);
+      resolve({
+        port: actualPort,
+        close: () =>
+          new Promise<void>((resClose) => {
+            stopSyncFolderWatcher();
+            server.close(() => resClose());
+          }),
+      });
+    });
   });
 }
 
-if (!process.env.VERCEL) {
+if (!process.env.VERCEL && !process.env.MFM_NO_AUTOSTART) {
   void startServer();
 }

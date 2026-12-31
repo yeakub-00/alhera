@@ -5,13 +5,20 @@ import {
   loadAllStoresFromSupabase,
   upsertStoreToSupabase,
 } from './supabaseDurableStore.ts';
+import {
+  getSyncDataDir,
+  isSyncFolderStoreEnabled,
+  readSyncFolderStore,
+  startSyncFolderWatcher,
+  writeSyncFolderStore,
+} from './syncFolderStore.ts';
 
 const DATA_DIR = process.env.VERCEL
   ? path.join('/tmp', 'mfm-data')
   : path.resolve(process.cwd(), 'server', '.data');
 
 export const isEphemeralServerlessStorage =
-  Boolean(process.env.VERCEL) && !isSupabaseDurableStoreEnabled();
+  Boolean(process.env.VERCEL) && !isSupabaseDurableStoreEnabled() && !isSyncFolderStoreEnabled();
 
 const STORE_RELOAD_ORDER = [
   'auth-store.json',
@@ -37,13 +44,40 @@ export function logStorageModeOnce(): void {
   if (storageModeLogged) return;
   storageModeLogged = true;
 
-  if (isSupabaseDurableStoreEnabled()) {
+  if (isSyncFolderStoreEnabled()) {
+    console.info(`[mfm-storage] Offline Syncthing record-per-file store enabled: ${getSyncDataDir()}`);
+  } else if (isSupabaseDurableStoreEnabled()) {
     console.info('[mfm-storage] Durable Supabase store enabled (mfm_state_store)');
   } else if (process.env.VERCEL) {
     console.warn(
       '[mfm-storage] Running on ephemeral /tmp storage in serverless mode because SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY is missing.'
     );
   }
+}
+
+export function reloadAllRegisteredStoresFromSyncFolder(): void {
+  if (!isSyncFolderStoreEnabled()) return;
+  for (const key of STORE_RELOAD_ORDER) {
+    const fresh = readSyncFolderStore<unknown>(key);
+    if (fresh !== null) {
+      memoryStoreCache.set(key, fresh);
+    } else {
+      memoryStoreCache.delete(key);
+    }
+  }
+  const allKeys = new Set<string>(reloaderRegistry.keys());
+  runReloadersForKeys(allKeys);
+}
+
+export function initSyncFolderWatching(): void {
+  if (!isSyncFolderStoreEnabled()) return;
+  startSyncFolderWatcher(() => {
+    try {
+      reloadAllRegisteredStoresFromSyncFolder();
+    } catch (err) {
+      console.error('[mfm-sync] External folder reload failed:', err);
+    }
+  });
 }
 
 export function registerStoreReloader(storeKey: string, reloader: () => void): void {
@@ -88,6 +122,18 @@ function runReloadersForKeys(keys: ReadonlySet<string>): void {
 export function readJsonStore<T>(filename: string): T | null {
   logStorageModeOnce();
 
+  if (isSyncFolderStoreEnabled()) {
+    if (memoryStoreCache.has(filename)) {
+      const cached = memoryStoreCache.get(filename);
+      return cached === undefined ? null : (cached as T);
+    }
+    const syncLoaded = readSyncFolderStore<T>(filename);
+    if (syncLoaded !== null) {
+      memoryStoreCache.set(filename, syncLoaded);
+    }
+    return syncLoaded;
+  }
+
   if (memoryStoreCache.has(filename)) {
     const cached = memoryStoreCache.get(filename);
     return cached === undefined ? null : (cached as T);
@@ -123,6 +169,12 @@ export function writeJsonStore<T>(filename: string, payload: T): void {
   memoryStoreCache.set(filename, snapshot);
   dirtyStorePayloads.set(filename, snapshot);
 
+  if (isSyncFolderStoreEnabled()) {
+    writeSyncFolderStore(filename, snapshot);
+    dirtyStorePayloads.delete(filename);
+    return;
+  }
+
   if (isSupabaseDurableStoreEnabled()) {
     return;
   }
@@ -145,7 +197,7 @@ export function writeJsonStore<T>(filename: string, payload: T): void {
 export async function hydrateAllJsonStores(force = false): Promise<Set<string>> {
   logStorageModeOnce();
 
-  if (!isSupabaseDurableStoreEnabled()) {
+  if (isSyncFolderStoreEnabled() || !isSupabaseDurableStoreEnabled()) {
     return new Set();
   }
 
@@ -199,7 +251,7 @@ export async function hydrateAllJsonStores(force = false): Promise<Set<string>> 
  * phantom unsaved in-memory state can never persist after a failed write.
  */
 export async function flushDirtyJsonStores(): Promise<void> {
-  if (!isSupabaseDurableStoreEnabled()) {
+  if (isSyncFolderStoreEnabled() || !isSupabaseDurableStoreEnabled()) {
     dirtyStorePayloads.clear();
     return;
   }

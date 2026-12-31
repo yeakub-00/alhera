@@ -7,3 +7,9 @@ coverage/
 .env*
 !.env.example
 server/.data/
+dist-server/
+release/
+android/local.properties
+android/.gradle/
+android/build/
+android/app/build/

@@ -1,0 +1,13 @@
+{
+  "appId": "com.alhera.feemanager.offline",
+  "appName": "মাদ্রাসা ফি ম্যানেজার",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "Filesystem": {
+      "enabled": true
+    }
+  }
+}

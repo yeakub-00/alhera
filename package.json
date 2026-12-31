@@ -1,7 +1,10 @@
 {
-  "name": "react-example",
+  "name": "madrasa-fee-manager-offline",
+  "description": "Offline-first Madrasa Fee Manager with Syncthing folder sync",
+  "author": "Al-Hera Dakhil Madrasah",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.2",
+  "main": "desktop/main.cjs",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
@@ -9,17 +12,27 @@
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "desktop:build": "node desktop/build-desktop.mjs",
+    "desktop:dev": "node desktop/build-desktop.mjs && electron .",
+    "desktop:pack": "node desktop/build-desktop.mjs && electron-builder --config desktop/electron-builder.json",
+    "test:sync": "tsx desktop/test-sync.mjs"
   },
   "dependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/cli": "^9.2.1",
+    "@capacitor/core": "^9.2.1",
+    "@capacitor/filesystem": "^9.0.0",
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
     "@google/genai": "^2.4.0",
     "@hookform/resolvers": "^7.0.13",
+    "@noble/hashes": "^2.5.1",
     "@supabase/supabase-js": "^2.120.0",
     "@tailwindcss/vite": "^4.3.3",
     "@tanstack/react-query": "^5.108.7",
     "@vitejs/plugin-react": "^6.1.1",
     "dotenv": "^17.2.3",
+    "electron-updater": "^6.8.11",
     "eslint": "^10.17.0",
     "express": "^4.21.2",
     "firebase": "^13.5.1",
@@ -34,14 +47,16 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.4.21",
+    "electron": "^45.8.3",
+    "electron-builder": "^26.18.0",
     "esbuild": "^0.25.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
-    "typescript": "^7.0.2",
-    "@types/express": "^4.17.21"
+    "typescript": "^7.0.2"
   }
 }

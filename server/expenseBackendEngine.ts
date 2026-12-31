@@ -11,6 +11,7 @@ import type {
 import { EXPENSE_CATEGORY_LABELS } from '../src/types/expenses.ts';
 import { readJsonStore, registerStoreReloader, writeJsonStore } from './jsonPersistence.ts';
 import { receiptBackendStore } from './receiptBackendEngine.ts';
+import { getSyncDeviceCode, isSyncFolderStoreEnabled } from './syncFolderStore.ts';
 
 const EXPENSES_STORE_FILE = 'expenses-store.json';
 
@@ -60,15 +61,17 @@ class ExpenseBackendStore {
   }
 
   private getNextVoucherNumber(): string {
+    const prefix = isSyncFolderStoreEnabled() ? `EXP-${getSyncDeviceCode()}-` : 'EXP-';
     let maxNo = 1000;
     for (const exp of this.expenses) {
+      if (isSyncFolderStoreEnabled() && !exp.voucherNumber.startsWith(prefix)) continue;
       const m = exp.voucherNumber.match(/(\d+)$/);
       if (m) {
         const n = Number(m[1]);
         if (Number.isFinite(n) && n > maxNo) maxNo = n;
       }
     }
-    return `EXP-${maxNo + 1}`;
+    return `${prefix}${maxNo + 1}`;
   }
 
   createExpense(input: CreateExpenseInput, actorNameBn: string): ExpenseRecord {
